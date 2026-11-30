@@ -6,6 +6,17 @@ namespace PeekDows.Core.Win32;
 
 public static class NativeMethods
 {
+    private const int GWL_STYLE = -16;
+    private const int GWL_EXSTYLE = -20;
+    internal const uint WS_POPUP = 0x80000000;
+    internal const uint WS_CAPTION = 0x00C00000;
+    internal const uint WS_THICKFRAME = 0x00040000;
+    internal const uint WS_EX_TOPMOST = 0x00000008;
+    internal const uint WS_EX_TOOLWINDOW = 0x00000080;
+    internal const uint WS_EX_APPWINDOW = 0x00040000;
+    internal const uint WS_EX_LAYERED = 0x00080000;
+    internal const uint WS_EX_NOACTIVATE = 0x08000000;
+
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool GetWindowPlacement(IntPtr hwnd, ref WINDOWPLACEMENT placement);
@@ -53,6 +64,22 @@ public static class NativeMethods
 
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
     public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW", ExactSpelling = true, SetLastError = true)]
+    private static extern uint GetWindowLong(IntPtr hwnd, int index);
+
+    internal static bool TryGetWindowStyles(IntPtr hwnd, out uint style, out uint extendedStyle)
+    {
+        style = GetWindowLong(hwnd, GWL_STYLE);
+        if (style == 0 && Marshal.GetLastPInvokeError() != 0)
+        {
+            extendedStyle = 0;
+            return false;
+        }
+
+        extendedStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
+        return extendedStyle != 0 || Marshal.GetLastPInvokeError() == 0;
+    }
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using PeekDows.Core.Models;
 using PeekDows.Core.Services;
+using PeekDows.Core.Win32;
 using Xunit;
 
 namespace PeekDows.Tests;
@@ -29,7 +30,8 @@ public class WindowDiscoveryServiceTests
         bool isForeground = false,
         bool isCloaked = false,
         int width = 800,
-        int height = 600)
+        int height = 600,
+        uint extendedStyle = 0)
     {
         return new RawWindowInfo
         {
@@ -38,6 +40,7 @@ public class WindowDiscoveryServiceTests
             ClassName = className,
             ProcessId = 1234,
             ProcessName = processName,
+            ExtendedWindowStyle = extendedStyle,
             CurrentRect = new Rect(0, 0, width, height),
             IsVisible = isVisible,
             IsMinimized = isMinimized,
@@ -81,6 +84,28 @@ public class WindowDiscoveryServiceTests
 
         Assert.Single(diff.Added);
         Assert.Equal((IntPtr)200, diff.Added[0].Hwnd);
+    }
+
+    [Fact]
+    public void NotificationLifecycle_DoesNotTriggerAutoArrange()
+    {
+        var main = MakeRaw((IntPtr)100);
+        var notification = MakeRaw((IntPtr)200, width: 440, height: 280, isForeground: true,
+            extendedStyle: NativeMethods.WS_EX_NOACTIVATE);
+        var service = CreateService([main], [main, notification], [main]);
+        service.Refresh(_classifier);
+        var decisionEngine = new AutoArrangeDecisionEngine();
+
+        for (var i = 0; i < 2; i++)
+        {
+            var diff = service.Refresh(_classifier);
+            Assert.Equal(main.Hwnd, Assert.Single(diff.Current).Hwnd);
+            Assert.Empty(diff.Added);
+            Assert.Empty(diff.Removed);
+            Assert.Equal(AutoArrangeDecision.NoOp, decisionEngine.Decide(
+                diff, isEnabled: true, isAutoArrange: true, isPaused: false,
+                isAlreadyArranging: false, arrangeAfterWindowCloses: true));
+        }
     }
 
     [Fact]

@@ -12,6 +12,7 @@ namespace PeekDows.App.Animation;
 public interface IWindowAnimationApi
 {
     bool IsWindow(IntPtr hwnd);
+    bool CanArrangeWindow(IntPtr hwnd) => IsWindow(hwnd);
     bool IsZoomed(IntPtr hwnd);
 
     /// <summary>
@@ -48,6 +49,7 @@ public interface IWindowAnimationApi
 public sealed class Win32AnimationApi : IWindowAnimationApi
 {
     public bool IsWindow(IntPtr hwnd) => NativeMethods.IsWindow(hwnd);
+    public bool CanArrangeWindow(IntPtr hwnd) => WindowClassifier.CanArrangeNativeWindow(hwnd);
     public bool IsZoomed(IntPtr hwnd) => NativeMethods.IsZoomed(hwnd);
 
     public bool SetWindowPos(IntPtr hwnd, Rect rect, bool bringToFront = false)
@@ -167,7 +169,7 @@ public sealed class WindowAnimationService : IWindowAnimator, IDisposable
 
     public AnimationStartResult Begin(IntPtr hwnd, Rect targetRect, PlacementKind kind, bool bringToFront = false)
     {
-        if (hwnd == IntPtr.Zero || !_api.IsWindow(hwnd))
+        if (hwnd == IntPtr.Zero || !_api.CanArrangeWindow(hwnd))
         {
             return AnimationStartResult.Declined;
         }
@@ -220,7 +222,7 @@ public sealed class WindowAnimationService : IWindowAnimator, IDisposable
 
         foreach (var (hwnd, tween) in _tweens)
         {
-            if (!_api.IsWindow(hwnd)) continue;
+            if (!_api.CanArrangeWindow(hwnd)) continue;
 
             if (tween.Kind == PlacementKind.Maximize)
             {
@@ -244,7 +246,7 @@ public sealed class WindowAnimationService : IWindowAnimator, IDisposable
 
         foreach (var (hwnd, tween) in _tweens)
         {
-            if (!_api.IsWindow(hwnd))
+            if (!_api.CanArrangeWindow(hwnd))
             {
                 finished.Add(hwnd);
                 continue;

@@ -1,6 +1,8 @@
 using System;
 using System.Linq;
+using System.Text;
 using PeekDows.Core.Models;
+using PeekDows.Core.Win32;
 
 namespace PeekDows.Core.Services;
 
@@ -34,14 +36,20 @@ public class WindowClassifier
         "Shell_TrayWnd",
         "WorkerW",
         "Progman",
-        "NotifyIconOverflowWindow",
-        "Windows.UI.Core.CoreWindow",
         "DV2ControlHost",
-        "Windows.UI.Composition.DesktopWindowContentBridge",
         // Windows 11 Task View / Alt-Tab overlay host. These are transient shell surfaces
         // (e.g. "Changement de tâche" / "Task Switching") that must never be arranged or
         // focused — arranging them corrupts the shell and can hang explorer.exe.
         "XamlExplorerHostIslandWindow"
+    };
+
+    // Windows hosts modern toasts itself. Legacy tray balloons use a tooltip control.
+    private static readonly HashSet<string> NotificationClasses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Windows.UI.Core.CoreWindow",
+        "Windows.UI.Composition.DesktopWindowContentBridge",
+        "NotifyIconOverflowWindow",
+        "tooltips_class32"
     };
 
     public WindowClassifier(AppSettings settings) : this(settings, _ => true) { }
@@ -73,6 +81,7 @@ public class WindowClassifier
         _cachedProcessHash = ComputeHash(_settings.IgnoredProcesses);
 
         var clsSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        clsSet.UnionWith(NotificationClasses);
         foreach (var c in AlwaysIgnoredClassNames)
             clsSet.Add(c);
         if (_settings.IgnoredClasses != null)
@@ -187,9 +196,7 @@ public class WindowClassifier
 
         if (string.Equals(window.ClassName, "Shell_TrayWnd", StringComparison.OrdinalIgnoreCase)) return true;
         if (string.Equals(window.ClassName, "WorkerW", StringComparison.OrdinalIgnoreCase)) return true;
-        if (string.Equals(window.ClassName, "NotifyIconOverflowWindow", StringComparison.OrdinalIgnoreCase)) return true;
-
-        if (string.Equals(window.ClassName, "Windows.UI.Core.CoreWindow", StringComparison.OrdinalIgnoreCase)) return true;
+        if (IsNotificationSurface(window.ClassName, window.WindowStyle, window.ExtendedWindowStyle)) return true;
 
         if (string.Equals(window.ClassName, "ApplicationFrameWindow", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(window.Title)) return true;
 
@@ -198,6 +205,29 @@ public class WindowClassifier
         if (string.Equals(window.ClassName, "XamlExplorerHostIslandWindow", StringComparison.OrdinalIgnoreCase)) return true;
 
         return false;
+    }
+
+    /// <summary>Rechecks notification eligibility before changing a previously discovered window.</summary>
+    public static bool CanArrangeNativeWindow(IntPtr hwnd)
+    {
+        var className = new StringBuilder(256);
+        return NativeMethods.GetClassName(hwnd, className, className.Capacity) != 0
+            && NativeMethods.TryGetWindowStyles(hwnd, out uint style, out uint extendedStyle)
+            && !IsNotificationSurface(className.ToString(), style, extendedStyle);
+    }
+
+    private static bool IsNotificationSurface(string className, uint style, uint extendedStyle)
+    {
+        if (NotificationClasses.Contains(className)) return true;
+        if ((extendedStyle & NativeMethods.WS_EX_APPWINDOW) != 0) return false;
+        if ((extendedStyle & NativeMethods.WS_EX_NOACTIVATE) != 0) return true;
+
+        // Custom toasts can be clickable. Look for a fixed, frameless floating popup.
+        return (style & NativeMethods.WS_POPUP) != 0
+            && (style & NativeMethods.WS_CAPTION) != NativeMethods.WS_CAPTION
+            && (style & NativeMethods.WS_THICKFRAME) == 0
+            && (extendedStyle & NativeMethods.WS_EX_TOPMOST) != 0
+            && (extendedStyle & (NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_LAYERED)) != 0;
     }
 
     public bool IsFullscreen(RawWindowInfo window, Rect monitorWorkArea)

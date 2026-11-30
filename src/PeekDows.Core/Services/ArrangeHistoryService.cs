@@ -117,7 +117,8 @@ public sealed class ArrangeHistoryService
                 if (entry.NativePlacement is { } native)
                 {
                     uint thread = NativeMethods.GetWindowThreadProcessId(entry.Handle, out uint process);
-                    if (thread != entry.Thread || process != entry.Process || ReadClass(entry.Handle) != entry.ClassName)
+                    if (thread != entry.Thread || process != entry.Process || ReadClass(entry.Handle) != entry.ClassName ||
+                        !WindowClassifier.CanArrangeNativeWindow(entry.Handle))
                         continue;
 
                     beforeRestore?.Invoke(entry.Handle);

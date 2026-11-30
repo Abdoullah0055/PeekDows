@@ -301,6 +301,8 @@ public partial class PeekDowsAppContext
             if (Math.Abs(actual.Left - expected.Left) > tolerance || Math.Abs(actual.Top - expected.Top) > tolerance ||
                 (actual.Width <= expected.Width + tolerance && actual.Height <= expected.Height + tolerance))
                 continue;
+            if (!WindowClassifier.CanArrangeNativeWindow(hwnd))
+                continue;
             var area = monitor.WorkArea;
             var flags = NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_ASYNCWINDOWPOS;
             if (NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, area.Left, area.Top, area.Width, area.Height, (uint)flags))

@@ -57,6 +57,34 @@ public class WindowPlacementServiceTests
     }
 
     [Fact]
+    public void NotificationBetweenProbeAndPlacement_IsNotRestoredOrResized()
+    {
+        var fake = new FakeWindowPositioner();
+        var notification = false;
+        var restoreCalls = 0;
+        var service = new WindowPlacementService(fake, _ => !notification, _ => true, logger: null,
+            tracker: null, isResponsive: _ =>
+            {
+                notification = true;
+                return true;
+            }, showWindowAsync: (_, _) =>
+            {
+                restoreCalls++;
+                return true;
+            });
+
+        var result = service.ApplyPlacements([
+            new() { Hwnd = (IntPtr)100, SlotId = "A", TargetRect = new Rect(0, 0, 960, 540),
+                Kind = PlacementKind.RestoreAndReposition }
+        ]);
+
+        Assert.Equal(1, result.FailedCount);
+        Assert.Empty(result.ChangedHwnds);
+        Assert.Empty(fake.Calls);
+        Assert.Equal(0, restoreCalls);
+    }
+
+    [Fact]
     public void ApplyPlacements_WhenOneFails_ContinuesWithOthers()
     {
         var failHwnds = new[] { (IntPtr)200 };

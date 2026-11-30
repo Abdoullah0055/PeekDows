@@ -143,7 +143,9 @@ public class WindowDiscoveryService
             if (!includeSmallWindows && (rect.Width < 250 || rect.Height < 180)) return true;
 
             var sbClass = new System.Text.StringBuilder(256);
-            NativeMethods.GetClassName(hwnd, sbClass, sbClass.Capacity);
+            if (NativeMethods.GetClassName(hwnd, sbClass, sbClass.Capacity) == 0 ||
+                !NativeMethods.TryGetWindowStyles(hwnd, out uint style, out uint extendedStyle))
+                return true;
             string className = sbClass.ToString();
 
             NativeMethods.GetWindowThreadProcessId(hwnd, out uint pid);
@@ -168,6 +170,8 @@ public class WindowDiscoveryService
                 ClassName = className,
                 ProcessId = (int)pid,
                 ProcessName = processName,
+                WindowStyle = style,
+                ExtendedWindowStyle = extendedStyle,
                 CurrentRect = rect,
                 IsVisible = true,
                 IsMinimized = false,

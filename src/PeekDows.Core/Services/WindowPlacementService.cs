@@ -11,7 +11,7 @@ public sealed class WindowPlacementService
     private const int SlowWin32CallThresholdMs = 500;
 
     private readonly IWindowPositioner _positioner;
-    private readonly Func<IntPtr, bool> _isWindowValid;
+    private readonly Func<IntPtr, bool> _canArrangeWindow;
     private readonly Func<IntPtr, bool> _isWindowMaximized;
     private readonly FileLogger? _logger;
     private readonly Func<IntPtr, bool>? _isResponsive;
@@ -21,18 +21,18 @@ public sealed class WindowPlacementService
     private readonly IWindowAnimator? _animator;
     private readonly Func<bool>? _shouldAnimate;
 
-    public WindowPlacementService() : this(new Win32WindowPositioner(), hwnd => NativeMethods.IsWindow(hwnd), hwnd => NativeMethods.IsZoomed(hwnd), null) { }
+    public WindowPlacementService() : this(new Win32WindowPositioner(), WindowClassifier.CanArrangeNativeWindow, NativeMethods.IsZoomed, null) { }
 
-    public WindowPlacementService(FileLogger logger) : this(new Win32WindowPositioner(), hwnd => NativeMethods.IsWindow(hwnd), hwnd => NativeMethods.IsZoomed(hwnd), logger) { }
+    public WindowPlacementService(FileLogger logger) : this(new Win32WindowPositioner(), WindowClassifier.CanArrangeNativeWindow, NativeMethods.IsZoomed, logger) { }
 
     public WindowPlacementService(FileLogger logger, UnstableWindowTracker tracker)
-        : this(new Win32WindowPositioner(), hwnd => NativeMethods.IsWindow(hwnd), hwnd => NativeMethods.IsZoomed(hwnd),
+        : this(new Win32WindowPositioner(), WindowClassifier.CanArrangeNativeWindow, NativeMethods.IsZoomed,
                logger, tracker, hwnd => IsResponsiveProbe(hwnd), null)
     {
     }
 
     public WindowPlacementService(FileLogger logger, UnstableWindowTracker tracker, IWindowAnimator animator, Func<bool> shouldAnimate)
-        : this(new Win32WindowPositioner(), hwnd => NativeMethods.IsWindow(hwnd), hwnd => NativeMethods.IsZoomed(hwnd),
+        : this(new Win32WindowPositioner(), WindowClassifier.CanArrangeNativeWindow, NativeMethods.IsZoomed,
                logger, tracker, hwnd => IsResponsiveProbe(hwnd), null, null, animator, shouldAnimate)
     {
     }
@@ -66,7 +66,7 @@ public sealed class WindowPlacementService
         Func<bool>? shouldAnimate = null)
     {
         _positioner = positioner;
-        _isWindowValid = isWindowValid;
+        _canArrangeWindow = isWindowValid;
         _isWindowMaximized = isWindowMaximized;
         _logger = logger;
         _tracker = tracker;
@@ -154,10 +154,10 @@ public sealed class WindowPlacementService
                 return false;
             }
 
-            if (!_isWindowValid(placement.Hwnd))
+            if (!_canArrangeWindow(placement.Hwnd))
             {
                 failed++;
-                var msg = $"Window no longer exists: hwnd={placement.Hwnd}, slot={placement.SlotId}";
+                var msg = $"Window is not eligible for placement: hwnd={placement.Hwnd}, slot={placement.SlotId}";
                 errors.Add(msg);
                 _logger?.Warn($"Placement skipped: {msg}");
                 return false;
@@ -203,6 +203,17 @@ public sealed class WindowPlacementService
                 _tracker?.MarkUnstable(placement.Hwnd, now, "not-responding-placement");
                 failed++;
                 var msg = $"Placement skipped: target window not responding, hwnd={placement.Hwnd}, slot={placement.SlotId}";
+                errors.Add(msg);
+                _logger?.Warn(msg);
+                return false;
+            }
+
+            // The responsiveness probe can wait for the app's thread. Recheck the target
+            // before issuing a restore, resize or maximize against a stale handle.
+            if (_isResponsive is not null && !_canArrangeWindow(placement.Hwnd))
+            {
+                failed++;
+                var msg = $"Window is no longer eligible for placement: hwnd={placement.Hwnd}, slot={placement.SlotId}";
                 errors.Add(msg);
                 _logger?.Warn(msg);
                 return false;

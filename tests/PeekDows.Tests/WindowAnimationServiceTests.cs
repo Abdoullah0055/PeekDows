@@ -18,6 +18,7 @@ public class WindowAnimationServiceTests
         public Dictionary<IntPtr, Rect> Rects = new();
         public Dictionary<IntPtr, Rect> WorkAreas = new();
         public HashSet<IntPtr> InvalidWindows = new();
+        public HashSet<IntPtr> NotificationWindows = new();
         public HashSet<IntPtr> MaximizedWindows = new();
         public List<(IntPtr Hwnd, Rect Rect, bool BringToFront)> SetWindowPosCalls = new();
         public List<IntPtr> MaximizeCalls = new();
@@ -26,6 +27,7 @@ public class WindowAnimationServiceTests
         public bool MouseButtonsPressed;
 
         public bool IsWindow(IntPtr hwnd) => !InvalidWindows.Contains(hwnd);
+        public bool CanArrangeWindow(IntPtr hwnd) => IsWindow(hwnd) && !NotificationWindows.Contains(hwnd);
         public bool IsZoomed(IntPtr hwnd) => MaximizedWindows.Contains(hwnd);
 
         public bool SetWindowPos(IntPtr hwnd, Rect rect, bool bringToFront = false)
@@ -70,6 +72,28 @@ public class WindowAnimationServiceTests
         var svc = new WindowAnimationService(api, clock.Get);
         api.Rects[H(1)] = StartRect;
         return (svc, api, clock);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NotificationDuringAnimation_IsDroppedWithoutResizeOrMaximize(bool snapToTarget)
+    {
+        var (service, api, clock) = Create();
+        using var animation = service;
+        Assert.Equal(AnimationStartResult.Started, animation.Begin(H(1), TargetRect, PlacementKind.Maximize));
+        api.NotificationWindows.Add(H(1));
+        clock.AdvanceMs(WindowAnimationService.DurationMs);
+
+        if (snapToTarget)
+            animation.SnapAllToTarget();
+        else
+            animation.Tick();
+
+        Assert.True(api.IsWindow(H(1)));
+        Assert.False(animation.IsAnimating(H(1)));
+        Assert.Empty(api.SetWindowPosCalls);
+        Assert.Empty(api.MaximizeCalls);
     }
 
     [Fact]

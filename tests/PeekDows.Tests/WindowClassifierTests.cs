@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Windows.Forms;
+using PeekDows.App.Animation;
 using PeekDows.Core.Models;
 using PeekDows.Core.Services;
+using PeekDows.Core.Win32;
 using Xunit;
 
 namespace PeekDows.Tests;
@@ -29,7 +32,9 @@ public class WindowClassifierTests
         bool isCloaked = false,
         int width = 800,
         int height = 600,
-        int processId = 1234)
+        int processId = 1234,
+        uint style = 0,
+        uint extendedStyle = 0)
     {
         return new RawWindowInfo
         {
@@ -38,6 +43,8 @@ public class WindowClassifierTests
             ClassName = className,
             ProcessId = processId,
             ProcessName = processName,
+            WindowStyle = style,
+            ExtendedWindowStyle = extendedStyle,
             CurrentRect = new Rect(0, 0, width, height),
             IsVisible = isVisible,
             IsMinimized = isMinimized,
@@ -53,6 +60,72 @@ public class WindowClassifierTests
         var window = MakeWindow(processName: "chrome.exe", className: "Chrome_WidgetWin_1");
 
         Assert.True(_classifier.IsEligible(window));
+    }
+
+    [Theory]
+    [InlineData("Windows.UI.Core.CoreWindow")]
+    [InlineData("Windows.UI.Composition.DesktopWindowContentBridge")]
+    [InlineData("NotifyIconOverflowWindow")]
+    [InlineData("TOOLTIPS_CLASS32")]
+    public void NotificationClasses_AreExcludedEvenWithAnAppWindowStyle(string className)
+    {
+        _settings.IgnoredClasses.Clear();
+        var window = MakeWindow(className: className, processName: "unknown.exe", title: "Nouvelle notification",
+            extendedStyle: NativeMethods.WS_EX_APPWINDOW);
+
+        Assert.True(_classifier.IsIgnoredClass(className));
+        Assert.True(_classifier.IsSystemWindow(window));
+        Assert.False(_classifier.IsEligible(window));
+        Assert.False(_classifier.IsEligibleForDirectionalFocus(window));
+    }
+
+    [Theory]
+    [InlineData(0u, NativeMethods.WS_EX_NOACTIVATE, false)]
+    [InlineData(NativeMethods.WS_POPUP, NativeMethods.WS_EX_TOPMOST | NativeMethods.WS_EX_TOOLWINDOW, false)]
+    [InlineData(NativeMethods.WS_POPUP, NativeMethods.WS_EX_TOPMOST | NativeMethods.WS_EX_LAYERED, false)]
+    [InlineData(0u, 0u, true)]
+    [InlineData(NativeMethods.WS_POPUP, NativeMethods.WS_EX_TOPMOST, true)]
+    [InlineData(NativeMethods.WS_POPUP, NativeMethods.WS_EX_LAYERED, true)]
+    [InlineData(NativeMethods.WS_POPUP | NativeMethods.WS_CAPTION, NativeMethods.WS_EX_TOPMOST | NativeMethods.WS_EX_TOOLWINDOW, true)]
+    [InlineData(NativeMethods.WS_POPUP | NativeMethods.WS_THICKFRAME, NativeMethods.WS_EX_TOPMOST | NativeMethods.WS_EX_LAYERED, true)]
+    [InlineData(NativeMethods.WS_POPUP, NativeMethods.WS_EX_APPWINDOW | NativeMethods.WS_EX_NOACTIVATE, true)]
+    public void NotificationStyles_DistinguishToastsFromOrdinaryWindows(uint style, uint extendedStyle, bool eligible)
+    {
+        var window = MakeWindow(width: 440, height: 280, style: style, extendedStyle: extendedStyle);
+
+        Assert.Equal(eligible, _classifier.IsEligible(window));
+        Assert.Equal(eligible, _classifier.IsEligibleForDirectionalFocus(window));
+    }
+
+    [Theory]
+    [InlineData(0u, true)]
+    [InlineData(NativeMethods.WS_EX_NOACTIVATE, false)]
+    public void NotificationStyles_AreReadFromNativeHandles(uint extendedStyle, bool eligible)
+    {
+        var window = new NativeWindow();
+        window.CreateHandle(new CreateParams
+        {
+            Style = unchecked((int)NativeMethods.WS_POPUP),
+            ExStyle = (int)extendedStyle,
+            Width = 440,
+            Height = 280
+        });
+        var hwnd = window.Handle;
+        try
+        {
+            Assert.NotEqual(IntPtr.Zero, hwnd);
+            Assert.True(NativeMethods.TryGetWindowStyles(hwnd, out _, out uint actualStyle));
+            Assert.Equal(extendedStyle, actualStyle);
+            Assert.Equal(eligible, WindowClassifier.CanArrangeNativeWindow(hwnd));
+            Assert.Equal(eligible, new Win32AnimationApi().CanArrangeWindow(hwnd));
+        }
+        finally
+        {
+            window.DestroyHandle();
+        }
+
+        Assert.False(WindowClassifier.CanArrangeNativeWindow(hwnd));
+        Assert.False(WindowClassifier.CanArrangeNativeWindow(IntPtr.Zero));
     }
 
     [Fact]

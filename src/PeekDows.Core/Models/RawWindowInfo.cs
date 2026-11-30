@@ -9,6 +9,8 @@ public sealed class RawWindowInfo
     public string ClassName { get; init; } = "";
     public int ProcessId { get; init; }
     public string ProcessName { get; init; } = "";
+    public uint WindowStyle { get; init; }
+    public uint ExtendedWindowStyle { get; init; }
     public Rect CurrentRect { get; init; }
     public bool IsVisible { get; init; }
     public bool IsMinimized { get; init; }
