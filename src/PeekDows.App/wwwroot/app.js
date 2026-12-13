@@ -802,7 +802,10 @@ for (const btn of document.querySelectorAll("#layoutmode .seg")) {
 $("editLayoutProfiles")?.addEventListener("click", () => post({ type: "openLayoutProfiles" }));
 $("exportLayout").addEventListener("click", () => post({ type: "exportLayoutSettings" }));
 $("importLayout").addEventListener("click", () => post({ type: "importLayoutSettings" }));
-$("previewArrange").addEventListener("click", () => post({ type: "previewArrange" }));
+$("previewArrange").addEventListener("click", () => {
+  $("layoutNote").textContent = "Reading displays and windows…";
+  post({ type: "previewArrange" });
+});
 $("cycleZoneWindow").addEventListener("click", () => post({ type: "cycleZoneWindow" }));
 $("pauseFor").addEventListener("click", () => post({ type: "pauseFor", duration: $("pauseDuration").value }));
 $("resume").addEventListener("click", () => post({ type: "resume" }));

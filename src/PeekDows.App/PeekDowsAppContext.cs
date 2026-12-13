@@ -244,7 +244,7 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
             return;
         }
 
-        ExecuteArrange();
+        _ = ExecuteArrange();
     }
 
     public void TogglePause()
@@ -995,7 +995,7 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
             : default;
     }
 
-    private async void ExecuteArrange(bool preview = false)
+    private async Task ExecuteArrange(bool preview = false, Settings.PreviewPresenter? present = null)
     {
         // Reentrancy guard: ArrangeNow can be triggered by the hotkey, the tray menu and
         // AutoArrange while an earlier arrange is still running (an arrange can block for
@@ -1013,7 +1013,7 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
 
         try
         {
-            await ExecuteArrangeCore(preview);
+            await ExecuteArrangeCore(preview, present);
         }
         finally
         {
@@ -1027,7 +1027,7 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
         }
     }
 
-    private async Task ExecuteArrangeCore(bool preview)
+    private async Task ExecuteArrangeCore(bool preview, Settings.PreviewPresenter? present)
     {
         try
         {
@@ -1139,8 +1139,9 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
             {
                 foreach (var placement in placements) GetCachedMonitor(placement.Hwnd);
                 var stamp = ReadPreviewStamp();
-                var accepted = ShowArrangePreview(placements, eligibleWindows, discovery.GetTopLevelWindows());
-                if (!accepted || IsPaused || !_settings.Enabled || placements.Count == 0)
+                var entries = BuildArrangePreview(placements, eligibleWindows, discovery.GetTopLevelWindows());
+                var accepted = present != null ? await present(entries) : Settings.ArrangePreviewForm.Confirm(entries);
+                if (!accepted || _exiting || IsPaused || !_settings.Enabled || placements.Count == 0)
                     return;
                 var validatedDiscovery = discovery.Fork();
                 if (ReadPreviewStamp() != stamp || !StillMatchesPreview(validatedDiscovery, placements, arrangeable, monitorCache))

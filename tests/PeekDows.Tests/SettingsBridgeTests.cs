@@ -536,6 +536,8 @@ public class SettingsBridgeTests : IDisposable
         public void PauseUntilResumed() { Calls.Add(nameof(PauseUntilResumed)); }
         public void Resume() { Calls.Add(nameof(Resume)); }
         public Action? SettingsRequested { get; set; }
+        internal Func<PreviewPresenter,Task>? PreviewRequested { get; set; }
+        Task IPeekDowsController.PreviewInline(PreviewPresenter present) => PreviewRequested!(present);
         public void OpenSettings() { Calls.Add(nameof(OpenSettings)); SettingsRequested?.Invoke(); }
         public void OpenLogFile() { Calls.Add(nameof(OpenLogFile)); }
         public void OpenLogsFolder() { Calls.Add(nameof(OpenLogsFolder)); }

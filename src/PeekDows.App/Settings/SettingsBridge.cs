@@ -31,6 +31,7 @@ public sealed partial class SettingsBridge
 
     /// <summary>Raised when the UI reports its dirty state flipped (Save/Cancel footer).</summary>
     public event Action<bool>? DirtyChanged;
+    internal Action<string>? PreviewAction { get; set; }
 
     public SettingsBridge(
         IPeekDowsController controller,
@@ -176,7 +177,12 @@ public sealed partial class SettingsBridge
                     _runDialog(_controller.ImportLayoutSettings);
                     return null;
                 case "previewArrange":
-                    _runDialog(_controller.PreviewArrange);
+                    _runDialog(() => PreviewAction?.Invoke("open"));
+                    return null;
+                case "previewAction":
+                    if (root.TryGetProperty("action", out var previewAction) &&
+                        previewAction.ValueKind == JsonValueKind.String && previewAction.GetString() is { Length: <= 32 } action)
+                        _runDialog(() => PreviewAction?.Invoke(action));
                     return null;
                 case "cycleZoneWindow":
                     _runDialog(_controller.CycleZoneWindow);

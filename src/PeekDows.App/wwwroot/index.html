@@ -223,7 +223,35 @@
               </div>
             </div>
           </div>
+  <div id="desktopPreview" hidden></div>
+  <template id="previewContent">
+    <link rel="stylesheet" href="preview.css">
+    <div class="preview" tabindex="-1">
+      <header><button id="back" aria-label="Back to Window layout" title="Back to Window layout">←</button><div><h1>Desktop preview</h1><p id="summary"></p></div>
+      <div class="switch" role="group" aria-label="Compare layouts">
+      <button id="before" aria-pressed="false">Current</button><button id="after" aria-pressed="true">After arranging</button>
+      </div></header>
+      <main>
+      <section>
+      <div id="screens">
+      <div id="topology" aria-label="Display positions"></div>
+      <div class="chooser"><select aria-label="Select display" id="pick"></select><p id="screenInfo"></p></div>
+      <button id="identify" title="Show matching numbers on your monitors for a few seconds">Identify</button>
+      </div>
+      <div class="meta"><strong id="display"></strong><span id="resolution"></span></div>
+      <div id="stage"><div id="map" aria-label="Window positions"><span id="vacant" hidden>No windows on this display</span></div></div>
+      <div class="detail"><div aria-live="polite"><strong id="name"></strong><p id="size"></p></div>
+      <button id="inspect"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 6V2h4m4 0h4v4m0 4v4h-4m-4 0H2v-4"/></svg>Actual size</button></div>
+      </section>
+      <aside aria-label="Select a window" id="list"></aside>
+      </main>
+      <footer><p id="hint">Select a window to see where it will go.</p>
+      <button id="cancel">Back <kbd>Esc</kbd></button>
+      <button id="apply">Arrange <kbd>↵</kbd></button></footer>
+    </div>
+  </template>
   <script src="app.js"></script>
+  <script src="preview.js"></script>
   <script src="guide.js"></script>
   <script src="navigation.js"></script>
 </body>

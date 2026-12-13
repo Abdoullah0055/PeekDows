@@ -2,85 +2,84 @@ using PeekDows.Core.Models;
 
 namespace PeekDows.App.Settings;
 
-internal sealed record ArrangePreviewZone(Rect Bounds, string[] Windows);
+internal delegate Task<bool> PreviewPresenter(IReadOnlyList<PreviewWindow> windows);
 
-internal sealed class ArrangePreviewScreen : Form
+internal sealed record PreviewWindow(string Title, string App, string? Icon, Rect Screen,
+    bool Primary, Rect Current, Rect? Target, string? Reason, bool Custom);
+
+// Text-only fallback for the legacy settings UI when WebView2 is unavailable.
+internal sealed class ArrangePreviewForm : Form
 {
-    private readonly IReadOnlyList<ArrangePreviewZone> _zones;
-
-    public ArrangePreviewScreen(Rect workArea, IReadOnlyList<ArrangePreviewZone> zones)
+    public static bool Confirm(IReadOnlyList<PreviewWindow> windows)
     {
-        _zones = zones;
-        FormBorderStyle = FormBorderStyle.None;
-        StartPosition = FormStartPosition.Manual;
-        Bounds = new Rectangle(workArea.Left, workArea.Top, workArea.Width, workArea.Height);
-        BackColor = Color.FromArgb(20, 31, 53);
-        ForeColor = Color.White;
-        Opacity = 0.80;
-        TopMost = true;
-        ShowInTaskbar = false;
-        DoubleBuffered = true;
+        using var dialog = new ArrangePreviewForm(windows);
+        return dialog.ShowDialog() == DialogResult.OK;
     }
 
-    protected override bool ShowWithoutActivation => true;
+    private ArrangePreviewForm(IReadOnlyList<PreviewWindow> windows)
+    {
+        Text = "Desktop preview";
+        StartPosition = FormStartPosition.CenterScreen;
+        Size = new Size(700, 480);
+        MinimumSize = new Size(380, 260);
+        var count = windows.Count(w => w.Target.HasValue);
+        var lines = windows.Select(w => w.Target is Rect t
+            ? $"{w.Title}   →   {t.Width} × {t.Height} px at ({t.Left}, {t.Top})"
+            : $"{w.Title}   ·   Stays in place ({w.Reason})");
+        var text = new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill,
+            ScrollBars = ScrollBars.Vertical, Text = "Visual preview unavailable. Nothing has moved.\r\n\r\n" +
+                (windows.Count == 0 ? "Open a resizable window and try again." : string.Join("\r\n\r\n", lines)) };
+        var apply = new Button { Text = $"Arrange ({count})", AutoSize = true, Enabled = count > 0, DialogResult = DialogResult.OK };
+        var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(10),
+            FlowDirection = FlowDirection.RightToLeft };
+        actions.Controls.AddRange([apply, cancel]);
+        Controls.Add(text);
+        Controls.Add(actions);
+        CancelButton = cancel;
+        AcceptButton = apply;
+        SettingsTheme.Apply(this);
+        ActiveControl = cancel;
+    }
+}
+
+// Native, full-scale projection. All geometry comes from the frozen plan, never from page input.
+internal sealed class PreviewOutline : Form
+{
+    private readonly PreviewWindow _window;
+    public PreviewOutline(PreviewWindow window)
+    {
+        _window = window;
+        Text = "Desktop preview · Click or press Esc to return";
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.Manual;
+        var area = window.Screen;
+        Bounds = new Rectangle(area.Left, area.Top, area.Width, area.Height);
+        ShowInTaskbar = false;
+        TopMost = true;
+        DoubleBuffered = true;
+        BackColor = Color.FromArgb(12, 14, 20);
+        Opacity = .83;
+        Click += (_, _) => Close();
+        KeyDown += (_, _) => Close();
+    }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        using var border = new Pen(Color.LightSkyBlue, 2);
-        using var background = new SolidBrush(Color.FromArgb(18, 43, 71));
-        using var text = new SolidBrush(Color.White);
-        using var format = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
-        int row = 0;
-        foreach (var zone in _zones)
-        {
-            var rect = zone.Bounds;
-            int x = rect.Left - Left, y = rect.Top - Top;
-            e.Graphics.DrawRectangle(border, x + 2, y + 2, Math.Max(1, rect.Width - 5), Math.Max(1, rect.Height - 5));
-            var label = zone.Windows.Length == 1 ? zone.Windows[0] :
-                $"{zone.Windows.Length} windows · {string.Join(" / ", zone.Windows)}";
-            var yOffset = _zones.Count > 1 && _zones.Any(other => other != zone &&
-                other.Bounds.Left < rect.Right && other.Bounds.Right > rect.Left &&
-                other.Bounds.Top < rect.Bottom && other.Bounds.Bottom > rect.Top)
-                ? row++ * 24 : 0;
-            var caption = new RectangleF(x + 7, y + 8 + yOffset, Math.Max(1, rect.Width - 15), 21);
-            e.Graphics.FillRectangle(background, caption);
-            e.Graphics.DrawString(label, Font, text, caption, format);
-        }
-    }
-}
-
-internal sealed class ArrangePreviewForm : Form
-{
-    public ArrangePreviewForm(int moving, IReadOnlyList<string> ignored, bool custom)
-    {
-        Text = "Preview Arrange";
-        ShowInTaskbar = false;
-        TopMost = true;
-        StartPosition = FormStartPosition.CenterScreen;
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = false;
-        MinimizeBox = false;
-        ClientSize = new Size(440, 264);
-        AutoScaleMode = AutoScaleMode.Dpi;
-        var summary = new Label { AutoSize = true, Text = $"{moving} to arrange · {ignored.Count} left in place" };
-        var list = new ListBox { Width = 400, Height = 108, AccessibleName = "Windows left in place" };
-        list.Items.AddRange(ignored.ToArray());
-        var apply = new Button { Text = "Arrange", DialogResult = DialogResult.OK, Enabled = moving > 0 };
-        var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel };
-        var footer = new FlowLayoutPanel { AutoSize = true };
-        footer.Controls.AddRange([apply, cancel]);
-        var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown,
-            Padding = new Padding(12), WrapContents = false, AutoScroll = true };
-        flow.Controls.AddRange([summary, list]);
-        if (custom)
-            flow.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(392, 0),
-                Text = "A window that cannot fit its custom zone can use the full work area." });
-        flow.Controls.Add(footer);
-        Controls.Add(flow);
-        AcceptButton = apply;
-        CancelButton = cancel;
-        SettingsTheme.Apply(this);
-        Shown += (_, _) => (apply.Enabled ? apply : cancel).Focus();
+        var t = _window.Target ?? _window.Current;
+        var box = new Rectangle(t.Left - _window.Screen.Left, t.Top - _window.Screen.Top, t.Width, t.Height);
+        using var fill = new SolidBrush(Color.FromArgb(36, 64, 124));
+        using var pen = new Pen(Color.FromArgb(144, 183, 255), 5) { Alignment = System.Drawing.Drawing2D.PenAlignment.Inset };
+        e.Graphics.FillRectangle(fill, box);
+        e.Graphics.DrawRectangle(pen, box);
+        box.Intersect(ClientRectangle);
+        using var font = new Font("Segoe UI", 15, FontStyle.Bold);
+        const TextFormatFlags flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+            TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
+        TextRenderer.DrawText(e.Graphics, _window.Title, font, box, Color.White, flags);
+        var footer = new Rectangle(0, Height - 56, Width, 50);
+        TextRenderer.DrawText(e.Graphics, $"{t.Width} × {t.Height} px   ·   Click or press Esc to return",
+            Font, footer, Color.White, Color.FromArgb(20, 21, 24), flags);
     }
 }

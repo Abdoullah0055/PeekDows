@@ -68,6 +68,7 @@ search.addEventListener("keydown", event => {
 });
 
 document.addEventListener("keydown", event => {
+  if ($("settings").inert) return;
   if (event.defaultPrevented || event.isComposing || pendingUnignore || hotkeyCapture ||
       !event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
   if (event.key.toLowerCase() === "k") {

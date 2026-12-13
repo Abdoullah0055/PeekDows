@@ -20,6 +20,7 @@ public interface IPeekDowsController
     string? PauseDescription { get; }
     void ArrangeNow();
     void PreviewArrange() { }
+    internal Task PreviewInline(Settings.PreviewPresenter present) => Task.CompletedTask;
     void CycleZoneWindow() { }
     void OpenLayoutProfiles() { }
     void ExportLayoutSettings() { }

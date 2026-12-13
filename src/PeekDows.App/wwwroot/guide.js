@@ -8,7 +8,7 @@ const guideLessons = [
       ["halves", "Aperçu", "Entrée / Échap"],
       ["spread", "Annuler", "Ctrl+Win+Z"],
     ],
-    details: ["Arrange now · rangement immédiat ({arrange})", "Preview on desktop · Entrée applique, Échap ferme", "Undo · trois rangements"],
+    details: ["Arrange now · rangement immédiat ({arrange})", "Preview on desktop · compare avant et après", "Identify · affiche les numéros sur tes écrans", "Actual size · vois la taille réelle, Échap pour revenir", "Undo · trois rangements"],
     practice: "Essaie avec deux fenêtres.",
     links: [["hotkeys", "Raccourcis"]],
   },

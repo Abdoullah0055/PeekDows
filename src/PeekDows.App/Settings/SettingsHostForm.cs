@@ -16,7 +16,7 @@ namespace PeekDows.App.Settings;
 /// when the WebView2 runtime is unavailable so the caller can fall back to the legacy
 /// window.
 /// </summary>
-public sealed class SettingsHostForm : Form
+public sealed partial class SettingsHostForm : Form
 {
     private const string VirtualHost = "app.local";
 
@@ -67,6 +67,9 @@ public sealed class SettingsHostForm : Form
         _bridge.SetWindowsProvider(() => _controller.GetWindowsSnapshot());
         _bridge.SetWindowsMessageHandler((type, root) => WindowsMessageHandler.TryHandle(type, root, () => _controller.GetWindowsSnapshot(), WindowsMessageHandler.CamelCase));
         _bridge.DirtyChanged += OnDirtyChanged;
+        _bridge.PreviewAction = HandlePreview;
+        LocationChanged += (_, _) => UpdatePreviewLocation();
+        Disposed += (_, _) => EndPreview(false);
 
         Text = "PeekDows Settings";
         BackColor = SettingsTheme.Background;
@@ -99,7 +102,7 @@ public sealed class SettingsHostForm : Form
 
             var core = webView.CoreWebView2;
             var wwwroot = Path.Combine(AppContext.BaseDirectory, "wwwroot");
-            foreach (var asset in new[] { "index.html", "app.css", "app.js", "guide.js", "navigation.js" })
+            foreach (var asset in new[] { "index.html", "app.css", "app.js", "guide.js", "navigation.js", "preview.js", "preview.css" })
                 if (!File.Exists(Path.Combine(wwwroot, asset)))
                     throw new FileNotFoundException($"Missing settings resource {asset}.");
             core.SetVirtualHostNameToFolderMapping(VirtualHost, wwwroot, CoreWebView2HostResourceAccessKind.Allow);
@@ -115,6 +118,7 @@ public sealed class SettingsHostForm : Form
                 if (IsSettingsDocument(core.Source)) RunSettingsDialog(Close);
             };
             core.WebMessageReceived += OnWebMessageReceived;
+            core.ProcessFailed += (_, _) => EndPreview(false);
 
             core.NavigationCompleted += (_, navigation) =>
             {

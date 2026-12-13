@@ -14,40 +14,61 @@ public partial class PeekDowsAppContext
     public void PreviewArrange()
     {
         if (!IsPaused && _settings.Enabled)
-            ExecuteArrange(preview: true);
+            _ = ExecuteArrange(preview: true);
     }
 
-    private bool ShowArrangePreview(IReadOnlyList<WindowPlacement> placements,
+    Task Tray.IPeekDowsController.PreviewInline(PreviewPresenter present) =>
+        IsPaused || !_settings.Enabled ? Task.CompletedTask : ExecuteArrange(true, present);
+
+    private IReadOnlyList<PreviewWindow> BuildArrangePreview(IReadOnlyList<WindowPlacement> placements,
         IReadOnlyList<ManagedWindow> eligible, IReadOnlyList<RawWindowInfo> discovered)
     {
-        var names = eligible.ToDictionary(window => window.Hwnd, window => window.Title);
-        var targets = placements.Select(placement => placement.Hwnd).ToHashSet();
-        var ignored = discovered.Where(window => !targets.Contains(window.Hwnd) && window.IsVisible && !window.IsCloaked &&
-                !window.IsMinimized && window.ProcessId != Environment.ProcessId &&
-                window.CurrentRect.Width >= 250 && window.CurrentRect.Height >= 180 &&
-                !string.IsNullOrWhiteSpace(window.Title) && !_classifier.IsSystemWindow(window) &&
-                _virtualDesktopService.IsWindowOnCurrentVirtualDesktop(window.Hwnd))
-            .Select(window => window.Title).ToArray();
-        var overlays = placements.GroupBy(placement => _monitorService.GetMonitorForWindow(placement.Hwnd).WorkArea)
-            .Select(screen => new ArrangePreviewScreen(screen.Key, screen.GroupBy(placement => placement.TargetRect)
-                .Select(zone => new ArrangePreviewZone(zone.Key, zone.Select(placement =>
-                    names.GetValueOrDefault(placement.Hwnd, "Window")).ToArray())).ToArray())).ToArray();
-        try
+        var windows = eligible.ToDictionary(w => w.Hwnd);
+        var targets = placements.Select(p => p.Hwnd).ToHashSet();
+        var entries = new List<PreviewWindow>();
+        using var icons = new Focus.WindowIconService();
+        var images = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        string? IconFor(IntPtr hwnd, string process)
         {
-            foreach (var overlay in overlays) overlay.Show();
-            using var dialog = new ArrangePreviewForm(placements.Count, ignored, placements.Any(p => IsCustomSlot(p.SlotId)));
-            return dialog.ShowDialog() == DialogResult.OK;
+            if (images.TryGetValue(process, out var image)) return image;
+            var bitmap = icons.GetEntry(hwnd).Icon;
+            if (bitmap == null) return images[process] = null;
+            using var stream = new MemoryStream();
+            bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+            return images[process] = "data:image/png;base64," + Convert.ToBase64String(stream.ToArray());
         }
-        finally
+
+        foreach (var placement in placements)
         {
-            foreach (var overlay in overlays) overlay.Dispose();
+            var w = windows[placement.Hwnd];
+            var screen = _monitorService.GetMonitorForWindow(w.Hwnd);
+            entries.Add(new(w.Title, AppRuleService.NormalizeProcess(w.ProcessName), IconFor(w.Hwnd, w.ProcessName),
+                screen.WorkArea, screen.IsPrimary, w.CurrentRect, placement.TargetRect, null,
+                IsCustomSlot(placement.SlotId)));
         }
+
+        foreach (var w in discovered.Where(w => !targets.Contains(w.Hwnd) && w.IsVisible && !w.IsCloaked &&
+            !w.IsMinimized && w.ProcessId != Environment.ProcessId && w.CurrentRect.Width >= 250 &&
+            w.CurrentRect.Height >= 180 && !string.IsNullOrWhiteSpace(w.Title) && !_classifier.IsSystemWindow(w) &&
+            _virtualDesktopService.IsWindowOnCurrentVirtualDesktop(w.Hwnd)))
+        {
+            var screen = _monitorService.GetMonitorForWindow(w.Hwnd);
+            var reason = _classifier.IsIgnoredProcess(w.ProcessName) ? "Ignored app" :
+                _classifier.IsIgnoredClass(w.ClassName) ? "Ignored window type" :
+                AppRuleService.IsProcessExcluded(MonitorLayoutSettings.Resolve(_settings, screen).Rules, w.ProcessName)
+                    ? "Ignored by an app rule" :
+                w.IsMaximized && !_settings.AllowRepositionMaximizedWindows ? "Kept maximized" :
+                "Outside this layout";
+            entries.Add(new(w.Title, AppRuleService.NormalizeProcess(w.ProcessName), IconFor(w.Hwnd, w.ProcessName),
+                screen.WorkArea, screen.IsPrimary, w.CurrentRect, null, reason, false));
+        }
+        return entries;
     }
 
     private (string Layout, string Screens, bool RepositionMaximized, int Generation,
         WindowSizePreset Preset, string IgnoredProcesses, string IgnoredClasses) ReadPreviewStamp() =>
         (LayoutPreferencesFile.Capture(_settings).ToJson(),
-            string.Join("|", Screen.AllScreens.Select(s => $"{s.DeviceName}:{s.WorkingArea}").Order()),
+            string.Join("|", Screen.AllScreens.Select(s => $"{s.DeviceName}:{s.Primary}:{s.Bounds}:{s.WorkingArea}").Order()),
             _settings.AllowRepositionMaximizedWindows, _placementGeneration, _settings.WindowSizePreset,
             string.Join("|", _settings.IgnoredProcesses), string.Join("|", _settings.IgnoredClasses));
 
