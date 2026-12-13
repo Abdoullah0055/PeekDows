@@ -78,23 +78,24 @@ Settings are stored at `%APPDATA%\PeekDows\settings.json`.
 | `StartWithWindows` | bool | false | Create Startup folder shortcut |
 | `IgnoredProcesses` | string[] | built-in list | Process names to skip |
 | `IgnoredClasses` | string[] | built-in list | Window class names to skip |
-| `AnimateWindowTransitions` | bool | true | Animate window moves (150ms) with tween-then-snap maximize |
+| `AnimateWindowTransitions` | bool | true | Animate window moves (up to 150ms, 48ms for small adjustments) with tween-then-snap maximize |
 | `Hotkeys` | dict | `{}` | Custom hotkey mappings (arrangeNow/pauseResume editable via Settings → Hotkeys) |
 
 > **Note on `Hotkeys` / `OverflowBehavior`**: Hotkeys arrangeNow/pauseResume are editable from Settings → Hotkeys; `OverflowBehavior` is deprecated and has no effect — both are kept for backward compatibility.
 
-Open Settings from the tray menu or by double-clicking the tray icon. In the modern WebView2 window, preference changes apply when you press Save. **General** also shows the current status and lets you pause arranging for a set duration. **General** also contains directional focus and its overlay settings. **Layout** contains arrange sounds, and **About** opens the logs. Without WebView2, the basic settings window provides these commands and the ignore lists.
+Double-click the tray icon to open Settings. Use **Ctrl+K** to find a setting or **Ctrl+S** to save changes across all pages. **Discard** restores saved preferences. Pausing and managing sound files take effect immediately. **General** controls startup, animation and automatic arranging. **Focus gesture** shows how to switch windows, **Sounds** previews chimes and **About & logs** opens the logs. Without WebView2, a basic settings window provides the main commands and ignore lists.
 
 A monitor with exactly **one** arrangeable window gets that window **natively maximized** (instead of a 90% slot). If you manually restore a window PeekDows had maximized, it is left alone until a window opens or closes on that monitor.
 
 
 ## Layout tools
 
-In **Settings → Layout**:
+In **Settings → Window layout**:
 
-- **Preview arrange** shows the proposed zones and windows left in place. Press Enter to apply the preview or Escape to close it. **Arrange Now** in the tray and its shortcut still apply immediately.
+- **Grid** lets you bring a sample window forward by clicking its visible edge. **Custom** adjusts the default split from 20% to 80%. The miniature uses sample windows. Saving a layout change arranges real windows when PeekDows is enabled and running.
+- **Preview on desktop** shows the proposed zones and windows left in place using saved settings. Press Enter to apply the preview or Escape to close it. **Arrange Now** in the tray and its shortcut still apply immediately.
 - **Edit profiles** stores optional display-specific modes and app rules. Displays without a profile use the default layout and rules. **Custom** supports an adjustable left/right split and an optional split on the right. PeekDows can move a window that cannot fit to the full work area and shows a notification when it does.
-- **Next window in zone** cycles windows stacked by Halves and Thirds after a successful arrange. If several stacks are available, choose which one to cycle.
+- **Next in zone** cycles windows stacked by Halves and Thirds after a successful arrange. If several stacks are available, choose which one to cycle.
 - **Layout settings file → Export / Import** transfers modes, zones, display profiles, app rules and shortcuts in versioned JSON. Import shows the proposed changes and backs up the current settings before applying them.
 
 ## Logs

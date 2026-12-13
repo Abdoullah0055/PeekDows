@@ -73,6 +73,15 @@ test("chapters can be selected, resumed, completed and restarted", () => {
   assert.equal(get("guideProgress").textContent, "Chapitre 1 sur 7");
 });
 
+test("gesture and audio lessons lead directly to their settings", () => {
+  const { get, visited } = loadGuide();
+  for (const index of [4, 5]) {
+    get("guideChapters").children[index].children[0].click();
+    get("guideLinks").children[0].click();
+  }
+  assert.deepEqual(visited, ["focus", "sound"]);
+});
+
 test("each chapter has a diagram and keeps long instructions collapsed on entry", () => {
   const { get } = loadGuide();
   assert.match(html, /<details id="guideMore"[^>]*>/);

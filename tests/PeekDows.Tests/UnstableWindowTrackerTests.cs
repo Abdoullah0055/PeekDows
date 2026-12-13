@@ -7,6 +7,27 @@ namespace PeekDows.Tests;
 public class UnstableWindowTrackerTests
 {
     [Fact]
+    public void ReplacingLatestMarkWithOlderTime_RecomputesCutoff()
+    {
+        var now = DateTime.UtcNow;
+        var tracker = new UnstableWindowTracker();
+        tracker.MarkUnstable(1, now);
+        tracker.MarkUnstable(1, now.AddSeconds(-2));
+        Assert.False(tracker.HasRecentUnstable(now));
+        Assert.True(tracker.IsUnstable(1, now));
+    }
+
+    [Fact]
+    public void NewMarkWithoutReason_DoesNotReuseOldReason()
+    {
+        var tracker = new UnstableWindowTracker();
+        tracker.MarkUnstable(1, reason: "old");
+        tracker.MarkUnstable(1);
+        Assert.True(tracker.TryGetReason(1, out var reason));
+        Assert.Null(reason);
+    }
+
+    [Fact]
     public void FreshTracker_ReportsNothingUnstable()
     {
         var t = new UnstableWindowTracker(() => DateTime.Now, null);

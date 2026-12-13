@@ -7,7 +7,7 @@ const EDITABLE_KEYS = [
   "showTrayNotifications", "thresholdPx",
   "ignoredProcesses", "ignoredClasses", "hotkeys", "appRules",
   "focusHintMode", "overlayShowIcons",
-  "soundEnabled", "soundName", "soundAutoOffMinutes", "layoutMode",
+  "soundEnabled", "soundName", "soundAutoOffMinutes", "layoutMode", "customZones",
 ];
 
 const state = { snapshot: null, draft: null, dirty: false };
@@ -16,6 +16,8 @@ let runtimeStatus = null;
 let pendingSave = null;
 let nextSaveId = 0;
 let reportedDirty = false;
+let savedTimer;
+const connected = !!window.chrome?.webview?.postMessage;
 
 // User-imported sounds are refreshed independently from setting edits.
 let userSounds = [];
@@ -23,6 +25,7 @@ let userSounds = [];
 // Read-only Windows rows, independent of the settings draft.
 let windowsRows = null;
 let windowsRequested = false;
+let windowsFailed = false;
 
 const $ = (id) => document.getElementById(id);
 const post = (msg) => {
@@ -54,7 +57,20 @@ window.chrome?.webview?.addEventListener("message", (event) => {
   else if (msg.type === "runtimeStatus") updateRuntimeStatus(msg.data);
   else if (msg.type === "soundFile") onSoundFile(msg);
   else if (msg.type === "soundError") onSoundError(msg.operation);
+  else if (msg.type === "error") {
+    if (msg.code === "invalid-request-id" && pendingSave) {
+      onApplied({ requestId: pendingSave.id, ok: false });
+    } else if (msg.code?.startsWith("windows-")) {
+      windowsRequested = false;
+      windowsFailed = true;
+      $("windowsEmpty").hidden = false;
+      $("windowsEmpty").textContent = "Unable to load windows. Try Refresh.";
+      renderIgnoredSearch();
+    }
+  }
   else if (msg.type === "windows") {
+    windowsRequested = false;
+    windowsFailed = false;
     windowsRows = msg.data ?? [];
     renderWindowsRows();
     renderIgnoredSearch();
@@ -72,6 +88,7 @@ function adoptSnapshot(data, lateValues = {}, lateHotkeys = {}, runtime = data.r
   state.snapshot.focusHintMode ??= "Overlay";
   state.snapshot.layoutMode ??= "Grid";
   state.snapshot.appRules ??= [];
+  state.snapshot.customZones ??= { widthPercent: 60, splitSecondary: false, heightPercent: 50 };
   state.snapshot.overlayShowIcons ??= true;
   state.snapshot.soundName ??= "chime-soft";
   state.snapshot.soundAutoOffMinutes ??= 0;
@@ -85,13 +102,13 @@ function adoptSnapshot(data, lateValues = {}, lateHotkeys = {}, runtime = data.r
   updateRuntimeStatus(runtime);
   setControlsFrom(state.draft);
   syncDirty();
-  $("versionLine").textContent = `v${data.appVersion} · settings schema v${data.version}`;
+  $("versionLine").textContent = data.appVersion ? `v${data.appVersion} · settings schema v${data.version}` : "Preview only";
   renderPresetSelection(state.draft.preset);
   renderPreview(state.draft.preset, state.draft.layoutMode);
   renderLayoutModeSelection(state.draft.layoutMode);
   renderAppRules();
   renderWindowsRows();
-  $("thresholdValue").textContent = `${state.draft.thresholdPx} px`;
+  syncFocusPreview();
   renderHintModeSelection(state.draft.focusHintMode);
   renderSoundSelection(state.draft.soundName);
   renderUserSounds();
@@ -144,6 +161,8 @@ function updateRuntimeStatus(runtime) {
     runtime.isPaused ? runtime.pauseDescription ?? "Paused" : "Running";
   $("statusFoot").parentElement.classList.toggle("inactive", !enabled || !!runtime.isPaused);
   $("pauseDuration").disabled = !enabled;
+  $("pauseDuration").hidden = enabled && runtime.isPaused;
+  $("pauseFor").hidden = enabled && runtime.isPaused;
   $("pauseFor").disabled = !enabled;
   $("resume").hidden = !enabled || !runtime.isPaused;
   syncLayoutActions();
@@ -154,8 +173,16 @@ function isRuntimeEnabled() {
 }
 
 function syncLayoutActions() {
-  for (const id of ["editLayoutProfiles", "importLayout"]) $(id).disabled = state.dirty;
-  $("previewArrange").disabled = state.dirty || !!runtimeStatus?.isPaused || !isRuntimeEnabled();
+  const locked = state.dirty || !!pendingSave || !state.snapshot || !connected;
+  for (const id of ["editLayoutProfiles", "importLayout", "exportLayout"]) $(id).disabled = locked;
+  const unavailable = !!runtimeStatus?.isPaused || !isRuntimeEnabled();
+  $("previewArrange").disabled = locked || unavailable;
+  $("cycleZoneWindow").disabled = locked || unavailable;
+  const reason = !connected ? "Open PeekDows Settings to apply changes." :
+    locked ? "Save or discard changes first." : unavailable ? "Enable or resume PeekDows first." : "";
+  for (const id of ["previewArrange", "cycleZoneWindow", "editLayoutProfiles", "importLayout", "exportLayout"])
+    $(id).title = $(id).disabled ? reason : "";
+  $("layoutNote").textContent = reason;
 }
 
 function onApplied(msg) {
@@ -164,10 +191,15 @@ function onApplied(msg) {
   pendingSave = null;
   if (!msg.ok || !msg.data) {
     syncDirty();
-    $("unsaved").textContent = msg.error === "hotkey-conflict"
-      ? "⚠ Shortcut already in use"
-      : msg.error === "bad-gesture" ? "⚠ Unsupported shortcut"
-      : msg.error === "sound-unavailable" ? "⚠ Sound no longer available" : "⚠ Save failed — see log";
+    const messages = {
+      "hotkey-conflict": "Shortcut already in use. Choose another hotkey.",
+      "bad-gesture": "Unsupported shortcut. Try another key.",
+      "sound-unavailable": "Sound unavailable. Choose another sound.",
+      "startup-update-failed": "Could not update the Windows startup shortcut.",
+      "invalid-zones": "Set zone sizes between 20% and 80%."
+    };
+    $("unsaved").classList.add("error");
+    $("unsaved").textContent = messages[msg.error] ?? "Save failed. Your edits are still here.";
     $("unsaved").style.visibility = "visible";
     return;
   }
@@ -178,8 +210,9 @@ function onApplied(msg) {
     .filter(([name, gesture]) => gesture !== sentDraft.hotkeys?.[name]));
   adoptSnapshot(msg.data, lateValues, lateHotkeys);
   const saved = $("savedMsg");
-  saved.classList.add("show");
-  setTimeout(() => saved.classList.remove("show"), 2200);
+  clearTimeout(savedTimer);
+  if (!state.dirty) saved.classList.add("show");
+  savedTimer = setTimeout(() => saved.classList.remove("show"), 2200);
 }
 
 // ---------- control sync ----------
@@ -199,28 +232,41 @@ function setControlsFrom(data) {
     const name = btn.dataset.hotkey;
     if (hk[name]) btn.textContent = hk[name];
   }
-  // Windows table stays empty until Refresh — never filled from snapshot.
+  // Window titles come from requestWindows only.
 }
 
 // ---------- dirty tracking ----------
 function syncDirty() {
   state.dirty = !!state.snapshot && differs(state.draft, pick(state.snapshot));
   const busy = pendingSave !== null;
+  if (!busy && !state.dirty && deferredSnapshot) {
+    adoptSnapshot(deferredSnapshot, {}, {}, runtimeStatus);
+    return;
+  }
   const dirtyForClose = state.dirty || busy;
   if (dirtyForClose !== reportedDirty) {
     reportedDirty = dirtyForClose;
     post({ type: "dirtyChanged", value: dirtyForClose });
   }
-  $("saveBtn").disabled = busy || !state.dirty;
-  $("cancelBtn").disabled = busy;
-  $("unsaved").textContent = "● Unsaved changes";
-  $("unsaved").style.visibility = state.dirty ? "visible" : "hidden";
+  $("saveBtn").disabled = busy || !state.dirty || !connected;
+  $("saveBtn").textContent = busy ? "Saving…" : "Save changes";
+  $("cancelBtn").disabled = busy || !state.dirty;
+  $("unsaved").classList.remove("error");
+  const willArrange = state.draft && !runtimeStatus?.isPaused && state.draft.enabled &&
+    (state.snapshot.layoutMode !== state.draft.layoutMode || state.snapshot.preset !== state.draft.preset ||
+     (state.draft.layoutMode === "Custom" && differs(state.draft.customZones, state.snapshot.customZones)));
+  $("unsaved").textContent = busy ? "Saving…" : !state.dirty ? "" :
+    willArrange ? "Saving will rearrange windows." : "Unsaved changes";
+  $("unsaved").style.visibility = "visible";
+  if (dirtyForClose) $("savedMsg").classList.remove("show");
+  syncFocusPreview();
   syncLayoutActions();
 }
 
 // ---------- control bindings ----------
 for (const el of document.querySelectorAll("input[type=checkbox][data-key]")) {
   el.addEventListener("change", () => {
+    if (!state.draft) return;
     state.draft[el.dataset.key] = el.checked;
     syncDirty();
   });
@@ -228,10 +274,21 @@ for (const el of document.querySelectorAll("input[type=checkbox][data-key]")) {
 
 const threshold = $("threshold");
 threshold.addEventListener("input", () => {
+  if (!state.draft) return;
   state.draft.thresholdPx = parseInt(threshold.value, 10);
-  $("thresholdValue").textContent = `${threshold.value} px`;
   syncDirty();
 });
+
+function syncFocusPreview() {
+  if (!state.draft) return;
+  const { thresholdPx = 50, directionalFocus, focusHintMode } = state.draft;
+  $("thresholdValue").textContent = `${thresholdPx} px`;
+  $("gestureDemo").style.setProperty?.("--distance", `${12 + thresholdPx / 7}%`);
+  $("threshold").disabled = !directionalFocus;
+  for (const btn of document.querySelectorAll("#hintmode .seg")) btn.disabled = !directionalFocus;
+  for (const el of document.querySelectorAll('input[data-key="overlayShowIcons"]'))
+    el.disabled = !directionalFocus || focusHintMode === "Off";
+}
 
 // ---------- ignored classes (one entry per line, cleaned C#-side on Save) ----------
 for (const id of ["ignoredClasses"]) {
@@ -290,6 +347,7 @@ let pendingUnignore = null; // { proc } while the confirm modal is open
 function askUnignore(proc, trigger, removeGlobalRule = true) {
   pendingUnignore = { proc, trigger, removeGlobalRule };
   $("unignoreName").textContent = proc;
+  $("settings").inert = true;
   $("unignoreModalBack").hidden = false;
   $("unignoreCancel").focus();
 }
@@ -297,11 +355,13 @@ function askUnignore(proc, trigger, removeGlobalRule = true) {
 function closeUnignoreModal(restoreFocus = true) {
   const trigger = pendingUnignore?.trigger;
   pendingUnignore = null;
+  $("settings").inert = false;
   $("unignoreModalBack").hidden = true;
   if (restoreFocus && trigger) {
     if (trigger.type === "checkbox") trigger.checked = true;
     const control = (trigger.id && $(trigger.id)) || trigger;
-    control.focus();
+    if (control.isConnected === false) $("ignoredSearch").focus();
+    else control.focus();
   }
 }
 
@@ -355,6 +415,10 @@ function renderIgnoredSearch() {
   box.innerHTML = "";
   const q = input.value.trim().toLowerCase();
   if (!q) return;
+  if (windowsFailed) {
+    box.innerHTML = '<div class="empty">Could not read open windows. Try Refresh.</div>';
+    return;
+  }
   if (windowsRows === null) {
     box.innerHTML = '<div class="empty">Loading open windows…</div>';
     return;
@@ -414,6 +478,10 @@ if (unignoreBack) unignoreBack.addEventListener("click", (e) => {
 });
 if (unignoreBack) unignoreBack.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closeUnignoreModal();
+  if (e.key === "Tab") {
+    e.preventDefault();
+    (document.activeElement === unignoreCancel ? unignoreConfirm : unignoreCancel).focus();
+  }
 });
 
 // ---------- hotkeys ----------
@@ -510,7 +578,9 @@ if (hotkeysReset) {
 
 // ---------- windows snapshot (read-only + "copy process to draft") ----------
 function requestWindows() {
+  if (windowsRequested || !connected) return;
   windowsRequested = true;
+  windowsFailed = false;
   post({ type: "requestWindows" });
 }
 
@@ -536,6 +606,9 @@ function renderWindowsRows() {
     tr.append(tdT, tdP, tdE, tdPin, tdB);
     tb.appendChild(tr);
   }
+  $("windowsEmpty").hidden = tb.children.length > 0;
+  $("windowsEmpty").textContent = q ? "No matching windows." :
+    windowsRows ? "No windows found. Open an app and refresh." : "Looking for windows…";
 }
 
 function isWindowProcessIgnored(w) {
@@ -575,6 +648,7 @@ function renderIgnoreButton(w) {
 }
 
 // ---------- per-app rules (pin to a Grid slot; arrays REPLACED, never mutated) ----------
+const sameRuleProcess = (a, b) => ruleProcess(a) === ruleProcess(b);
 const PIN_SLOTS = ["A", "B", "C", "D", "E", "F", "G", "H"];
 const PIN_MAP_ORDER = ["A", "E", "C", "H", "Off", "G", "D", "F", "B"];
 
@@ -599,7 +673,7 @@ function renderPinMap(proc, occupied, hwnd) {
   const selected = pinnedSlotFor(proc);
   for (const slot of PIN_MAP_ORDER) {
     const button = document.createElement("button");
-    const others = (occupied.get(slot) ?? []).filter(name => !sameProc(name, proc));
+    const others = (occupied.get(slot) ?? []).filter(name => !sameRuleProcess(name, proc));
     const description = slot === "Off" ? "Unpin" :
       others.length ? `Slot ${slot} · pinned to ${others.join(", ")}` : `Slot ${slot}`;
     button.className = others.length ? "pin-cell occupied" : "pin-cell";
@@ -615,12 +689,12 @@ function renderPinMap(proc, occupied, hwnd) {
     grid.append(button);
   }
   map.append(grid);
-  const reserved = [...occupied].filter(([, owners]) => owners.some(name => !sameProc(name, proc)));
+  const reserved = [...occupied].filter(([, owners]) => owners.some(name => !sameRuleProcess(name, proc)));
   if (reserved.length) {
     const caption = document.createElement("small");
     caption.className = "pin-owners";
     caption.textContent = reserved.map(([slot, owners]) =>
-      `${slot} · ${owners.filter(name => !sameProc(name, proc)).join(", ")}`).join(" / ");
+      `${slot} · ${owners.filter(name => !sameRuleProcess(name, proc)).join(", ")}`).join(" / ");
     caption.title = caption.textContent;
     map.append(caption);
   }
@@ -628,7 +702,7 @@ function renderPinMap(proc, occupied, hwnd) {
 }
 
 function pinnedSlotFor(proc) {
-  const rule = (state.draft?.appRules ?? []).find((r) => sameProc(r.process, proc) && String(r.action).toLowerCase() === "pin");
+  const rule = (state.draft?.appRules ?? []).find((r) => sameRuleProcess(r.process, proc) && String(r.action).toLowerCase() === "pin");
   const slot = rule ? String(rule.slot || "").toUpperCase() : "";
   return PIN_SLOTS.includes(slot) ? slot : "Off";
 }
@@ -636,7 +710,7 @@ function pinnedSlotFor(proc) {
 function setPin(proc, slot) {
   if (!state.draft || !proc) return;
   if (pinnedSlotFor(proc) === slot) return;
-  const rest = (state.draft.appRules ?? []).filter((r) => !sameProc(r.process, proc));
+  const rest = (state.draft.appRules ?? []).filter((r) => !sameRuleProcess(r.process, proc));
   state.draft.appRules = slot === "Off" ? rest : [...rest, { process: proc, action: "pin", slot }];
   syncDirty();
   renderIgnoredList();
@@ -666,7 +740,7 @@ function renderAppRules() {
     btn.addEventListener("click", () => {
       if (isIgnoreRule(rule, rule.process)) { askUnignore(rule.process, btn); return; }
       if (!confirm(`Remove rule for "${rule.process}"?`)) return;
-      state.draft.appRules = (state.draft.appRules ?? []).filter((r) => !sameProc(r.process, rule.process));
+      state.draft.appRules = (state.draft.appRules ?? []).filter((r) => !sameRuleProcess(r.process, rule.process));
       syncDirty();
       renderAppRules();
       renderWindowsRows();
@@ -676,6 +750,7 @@ function renderAppRules() {
   }
 }
 
+$("ignoredRefresh").addEventListener("click", requestWindows);
 const windowsRefresh = $("windowsRefresh");
 if (windowsRefresh) windowsRefresh.addEventListener("click", requestWindows);
 const windowsFilter = $("windowsFilter");
@@ -683,6 +758,7 @@ if (windowsFilter) windowsFilter.addEventListener("input", renderWindowsRows);
 
 for (const btn of document.querySelectorAll("#preset .seg")) {
   btn.addEventListener("click", () => {
+    if (!state.draft) return;
     state.draft.preset = btn.dataset.preset;
     renderPresetSelection(btn.dataset.preset);
     renderPreview(btn.dataset.preset, state.draft?.layoutMode);
@@ -690,13 +766,19 @@ for (const btn of document.querySelectorAll("#preset .seg")) {
   });
 }
 
+function selectButton(button, selected) {
+  button.classList.toggle("sel", selected);
+  button.setAttribute("aria-pressed", String(selected));
+}
+
 function renderPresetSelection(preset) {
   for (const b of document.querySelectorAll("#preset .seg"))
-    b.classList.toggle("sel", b.dataset.preset === preset);
+    selectButton(b, b.dataset.preset === preset);
 }
 
 for (const btn of document.querySelectorAll("#hintmode .seg")) {
   btn.addEventListener("click", () => {
+    if (!state.draft) return;
     state.draft.focusHintMode = btn.dataset.hintmode;
     renderHintModeSelection(btn.dataset.hintmode);
     syncDirty();
@@ -705,7 +787,7 @@ for (const btn of document.querySelectorAll("#hintmode .seg")) {
 
 function renderHintModeSelection(mode) {
   for (const b of document.querySelectorAll("#hintmode .seg"))
-    b.classList.toggle("sel", b.dataset.hintmode === mode);
+    selectButton(b, b.dataset.hintmode === mode);
 }
 
 for (const btn of document.querySelectorAll("#layoutmode .seg")) {
@@ -726,14 +808,39 @@ $("pauseFor").addEventListener("click", () => post({ type: "pauseFor", duration:
 $("resume").addEventListener("click", () => post({ type: "resume" }));
 
 function renderLayoutModeSelection(mode) {
+  for (const slot of document.querySelectorAll(".slot")) {
+    slot.disabled = mode !== "Grid";
+    slot.setAttribute("aria-pressed", String(mode === "Grid" && slot.id === "slotA"));
+  }
   for (const b of document.querySelectorAll("#layoutmode .seg"))
-    b.classList.toggle("sel", b.dataset.layoutmode === mode);
+    selectButton(b, b.dataset.layoutmode === mode);
   // The size preset only applies to Grid mode: hide its card otherwise
   // (the stored value is kept and re-applied when back on Grid).
   const presetCard = $("presetCard");
   if (presetCard) presetCard.style.display = mode === "Grid" ? "" : "none";
-  const legend = $("presetLegend");
-  if (legend) legend.style.display = mode === "Grid" ? "" : "none";
+  $("zoneControls").hidden = mode !== "Custom";
+  $("columnControls").hidden = !["Halves", "Thirds"].includes(mode);
+  $("columnTitle").textContent = mode === "Thirds" ? "Three columns" : "Two columns";
+}
+
+for (const slot of document.querySelectorAll(".slot")) {
+  slot.addEventListener("click", () => {
+    for (const other of document.querySelectorAll(".slot"))
+      other.setAttribute("aria-pressed", String(other === slot));
+  });
+}
+
+for (const id of ["zoneWidth", "zoneHeight", "splitRight"]) {
+  $(id).addEventListener("input", () => {
+    if (!state.draft) return;
+    state.draft.customZones = {
+      widthPercent: Number($("zoneWidth").value),
+      splitSecondary: $("splitRight").checked,
+      heightPercent: Number($("zoneHeight").value)
+    };
+    renderPreview(state.draft.preset, state.draft.layoutMode);
+    syncDirty();
+  });
 }
 
 // ---------- arrange sound ----------
@@ -750,7 +857,7 @@ for (const btn of document.querySelectorAll("#sounds .seg")) {
 
 function renderSoundSelection(name) {
   for (const b of document.querySelectorAll("#sounds .seg"))
-    b.classList.toggle("sel", b.dataset.sound === name);
+    selectButton(b, b.dataset.sound === name);
 }
 
 function renderUserSounds() {
@@ -773,7 +880,9 @@ function renderUserSounds() {
     const play = document.createElement("button");
     play.className = "btn";
     play.textContent = "▶";
-    play.title = "Preview";
+    play.title = "Select and preview";
+    play.setAttribute("aria-label", "Select and preview " + name);
+    play.setAttribute("aria-pressed", String(state.draft?.soundName === name));
     play.addEventListener("click", () => {
       if (!state.draft) return;
       state.draft.soundName = name;
@@ -785,8 +894,9 @@ function renderUserSounds() {
     const del = document.createElement("button");
     del.className = "btn";
     del.textContent = "Delete";
+    del.setAttribute("aria-label", "Delete " + name);
     del.addEventListener("click", () => {
-      if (!confirm(`Delete sound "${name}"?`)) return;
+      if (!confirm(`Delete "${name}" from your PeekDows library now? This cannot be undone.`)) return;
       $("soundError").hidden = true;
       post({ type: "deleteSoundFile", name });
     });
@@ -801,88 +911,37 @@ if (addSound) addSound.addEventListener("click", () => {
   post({ type: "pickSoundFile" });
 });
 
-// ---------- auto-off drum picker (iOS clock style: hours 0-23, minutes 00-59) ----------
-const DUR_ITEM_PX = 30;
-const DUR_H_MAX = 23;
-const DUR_M_MAX = 59;
-const durProgrammaticPositions = new WeakMap();
-let durSnapTimer = null;
-
-function durPad2(n) {
-  return String(n).padStart(2, "0");
-}
-
-function buildDurWheel(id, max, fmt) {
-  const wheel = $(id);
-  if (!wheel || wheel.dataset.built) return;
-  wheel.dataset.built = "1";
-  const padTop = document.createElement("div");
-  padTop.className = "dur-pad";
-  wheel.append(padTop);
-  for (let i = 0; i <= max; i++) {
-    const item = document.createElement("div");
-    item.className = "dur-item";
-    item.dataset.index = i;
-    item.textContent = fmt(i);
-    item.addEventListener("click", () => {
-      wheel.scrollTop = i * DUR_ITEM_PX;
-      onDurScroll();
-      renderSoundDuration(state.draft?.soundAutoOffMinutes ?? 0);
-    });
-    wheel.append(item);
+// Native selects keep the saved duration even when this page has no layout box.
+for (const [id, count] of [["durH", 24], ["durM", 60]]) {
+  const select = $(id);
+  for (let i = 0; i < count; i++) {
+    const option = document.createElement("option");
+    option.value = String(i);
+    option.textContent = String(i).padStart(2, "0");
+    select.append(option);
   }
-  const padBottom = document.createElement("div");
-  padBottom.className = "dur-pad";
-  wheel.append(padBottom);
-  wheel.addEventListener("scroll", () => {
-    if (durProgrammaticPositions.get(wheel) === wheel.scrollTop) return;
-    durProgrammaticPositions.delete(wheel);
-    onDurScroll();
-    clearTimeout(durSnapTimer);
-    durSnapTimer = setTimeout(() => renderSoundDuration(state.draft?.soundAutoOffMinutes ?? 0), 110);
+  select.addEventListener("change", () => {
+    if (!state.draft) return;
+    state.draft.soundAutoOffMinutes = Number($("durH").value) * 60 + Number($("durM").value);
+    syncDirty();
   });
 }
 
-function durSelected(wheel) {
-  if (!wheel) return 0;
-  const items = wheel.querySelectorAll(".dur-item");
-  if (items.length === 0) return 0;
-  return Math.max(0, Math.min(items.length - 1, Math.round(wheel.scrollTop / DUR_ITEM_PX)));
-}
-
-function onDurScroll() {
-  if (!state.draft) return;
-  const h = durSelected($("durH"));
-  const m = durSelected($("durM"));
-  state.draft.soundAutoOffMinutes = h * 60 + m;
-  syncDirty();
-}
-
-function positionDurWheel(wheel, index) {
-  if (!wheel) return;
-  wheel.scrollTop = index * DUR_ITEM_PX;
-  durProgrammaticPositions.set(wheel, wheel.scrollTop);
-  for (const el of wheel.querySelectorAll(".dur-item"))
-    el.classList.toggle("sel", Number(el.dataset.index) === index);
-}
-
 function renderSoundDuration(totalMinutes) {
-  clearTimeout(durSnapTimer);
-  durSnapTimer = null;
-
-  buildDurWheel("durH", DUR_H_MAX, (i) => String(i));
-  buildDurWheel("durM", DUR_M_MAX, durPad2);
-  const total = Math.max(0, totalMinutes | 0);
-  const h = Math.min(DUR_H_MAX, Math.floor(total / 60));
-  const m = Math.min(DUR_M_MAX, total % 60);
-  // CSS proximity snap can stop between rows. Land on the exact selected row.
-  positionDurWheel($("durH"), h);
-  positionDurWheel($("durM"), m);
+  const hours = Math.floor(totalMinutes / 60);
+  const select = $("durH");
+  if (hours >= 24 && !Array.from(select.children).some(o => o.value === String(hours))) {
+    const extra = document.createElement("option");
+    extra.value = extra.textContent = String(hours);
+    select.append(extra);
+  }
+  select.value = String(hours);
+  $("durM").value = String(totalMinutes % 60);
 }
 
 // ---------- footer actions ----------
 $("saveBtn").addEventListener("click", () => {
-  if (!state.dirty || pendingSave) return;
+  if (!connected || !state.dirty || pendingSave) return;
   const sentDraft = JSON.parse(JSON.stringify(state.draft));
   const changes = {};
   for (const key of EDITABLE_KEYS) {
@@ -911,17 +970,6 @@ $("openLog").addEventListener("click", () => post({ type: "openLogFile" }));
 $("openLogsFolder").addEventListener("click", () => post({ type: "openLogsFolder" }));
 $("openSettingsFolder").addEventListener("click", () => post({ type: "openSettingsFolder" }));
 
-// ---------- tabs ----------
-for (const nav of document.querySelectorAll(".navitem[data-page]")) {
-  nav.addEventListener("click", () => {
-    document.querySelectorAll(".navitem").forEach((b) => b.classList.remove("active"));
-    nav.classList.add("active");
-    document.querySelectorAll(".page").forEach((p) => p.classList.remove("active"));
-    $(`page-${nav.dataset.page}`).classList.add("active");
-    if (nav.dataset.page === "windows" && windowsRows === null) requestWindows();
-  });
-}
-
 // ---------- live slot preview (same math as LayoutEngine.CreateSlotRectsUncached) ----------
 const PRESET_RATIO = { Small: 0.90, Medium: 0.95, Large: 0.98 };
 
@@ -938,7 +986,15 @@ function renderPreview(preset, mode) {
     s.style.width = `${width}%`;
     s.style.height = `${height}%`;
   };
-  const custom = state.snapshot?.customZones;
+  const custom = state.draft?.customZones ?? state.snapshot?.customZones;
+  if (custom) {
+    $("zoneWidth").value = String(custom.widthPercent);
+    $("zoneHeight").value = String(custom.heightPercent);
+    $("zoneWidthValue").textContent = custom.widthPercent + "%";
+    $("zoneHeightValue").textContent = custom.heightPercent + "%";
+    $("splitRight").checked = custom.splitSecondary;
+    $("heightControl").hidden = !custom.splitSecondary;
+  }
   const grid = mode !== "Halves" && mode !== "Thirds" && mode !== "Custom";
   show("slotC", grid || mode === "Thirds" || (mode === "Custom" && custom?.splitSecondary === true));
   show("slotD", grid);
@@ -971,14 +1027,18 @@ function renderPreview(preset, mode) {
     }
     pct = Math.round(ratio * 100);
   }
-  $("ratioLabel").textContent = pct;
-  $("ratioLabel2").textContent = pct;
+  $("monitor").setAttribute("aria-label", grid ? `Overlapping windows at ${pct}% of the display width and height` :
+    mode === "Custom" ? `Left zone ${pct}%, right zone ${100-pct}%${custom?.splitSecondary ? ", split at " + custom.heightPercent + "%" : ""}` :
+    mode === "Halves" ? "Two equal columns" : "Three equal columns");
 }
 
 // ---------- boot ----------
-requestSnapshot();
-function requestSnapshot() {
+if (connected) {
   post({ type: "requestSnapshot" });
-  // When opened directly in a browser (no WebView2 bridge) the page stays on its
-  // neutral defaults; nothing throws.
+} else {
+  // Standalone visual preview has no access to Windows or saved preferences.
+  adoptSnapshot({ preset: "Small", animate: true, directionalFocus: true, enabled: true, thresholdPx: 50 });
+  $("statusFoot").textContent = "Preview only";
+  for (const id of ["openLog", "openLogsFolder", "openSettingsFolder", "addSound", "ignoredRefresh", "windowsRefresh"])
+    $(id).disabled = true;
 }

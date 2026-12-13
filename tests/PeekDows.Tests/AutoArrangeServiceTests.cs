@@ -14,6 +14,20 @@ public class AutoArrangeServiceTests : IDisposable
     private readonly WindowClassifier _classifier;
     private AutoArrangeService? _service;
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void NonPositiveDelay_ArrangesOnceWithoutInvalidTimer(int delay)
+    {
+        _controller.CurrentSettingsValue.AutoArrange = true;
+        _controller.CurrentSettingsValue.NewWindowStabilizationDelayMs = delay;
+        _service = CreateService(CreateDiscoveryService([], [MakeRaw(2)]));
+        _service.Start(_controller.CurrentSettings);
+        _service.Tick();
+        _service.TickPendingDelay();
+        Assert.Equal(1, _controller.ArrangeNowCallCount);
+    }
+
     public AutoArrangeServiceTests()
     {
         _controller = new FakeController();

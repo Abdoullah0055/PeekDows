@@ -80,6 +80,7 @@ internal sealed class ArrangePreviewForm : Form
         Controls.Add(flow);
         AcceptButton = apply;
         CancelButton = cancel;
+        SettingsTheme.Apply(this);
         Shown += (_, _) => (apply.Enabled ? apply : cancel).Focus();
     }
 }

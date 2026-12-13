@@ -6,6 +6,10 @@ namespace PeekDows.Core.Services;
 
 internal sealed class Win32WindowPositioner : IWindowPositioner
 {
+    public bool IsAtTarget(IntPtr hwnd, Rect target) =>
+        NativeMethods.GetWindowRect(hwnd, out var r) && r.left == target.Left && r.top == target.Top
+        && r.right == target.Right && r.bottom == target.Bottom;
+
     private static readonly IntPtr HWND_TOP = IntPtr.Zero;
 
     public (bool success, int win32Error) SetWindowPosition(IntPtr hwnd, Rect rect, bool bringToFront = false)
@@ -14,12 +18,12 @@ internal sealed class Win32WindowPositioner : IWindowPositioner
         IntPtr hWndInsertAfter;
         if (bringToFront)
         {
-            flags = (uint)(NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW | NativeMethods.SWP_ASYNCWINDOWPOS);
+            flags = (uint)(NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_ASYNCWINDOWPOS);
             hWndInsertAfter = HWND_TOP;
         }
         else
         {
-            flags = (uint)(NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW | NativeMethods.SWP_ASYNCWINDOWPOS);
+            flags = (uint)(NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_ASYNCWINDOWPOS);
             hWndInsertAfter = IntPtr.Zero;
         }
         bool ok = NativeMethods.SetWindowPos(hwnd, hWndInsertAfter, rect.Left, rect.Top, rect.Width, rect.Height, flags);

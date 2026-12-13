@@ -42,6 +42,42 @@ public class SettingsBridgeTests : IDisposable
     }
 
     [Fact]
+    public void FailedWindowsRefresh_CanRetry()
+    {
+        _bridge.SetWindowsMessageHandler((_, _) => throw new InvalidOperationException());
+        const string request = """{"type":"requestWindows"}""";
+        Assert.Contains("windows-refresh-failed", _bridge.HandleWebMessage(request));
+        _bridge.SetWindowsMessageHandler((_, _) => """{"type":"windows","data":[]}""");
+        Assert.Contains("\"data\":[]", _bridge.HandleWebMessage(request));
+    }
+
+    [Fact]
+    public void CustomZones_SaveEvenWhenModeIsUnchanged_AndArrangeOnce()
+    {
+        Settings.LayoutMode = "Custom";
+        const string json = """{"type":"apply","requestId":4,"data":{"customZones":{"widthPercent":54,"splitSecondary":true,"heightPercent":38}}}""";
+        using var response = JsonDocument.Parse(_bridge.HandleWebMessage(json)!);
+        Assert.True(response.RootElement.GetProperty("ok").GetBoolean());
+        Assert.Equal(new CustomZoneLayout(54, true, 38), _settingsService.Load().CustomZones);
+        Assert.Equal(38, response.RootElement.GetProperty("data").GetProperty("customZones").GetProperty("heightPercent").GetInt32());
+        _bridge.HandleWebMessage(json);
+        Assert.Single(_controller.Arrangements);
+        Assert.Equal(1, _controller.SaveCount);
+    }
+
+    [Theory]
+    [InlineData(19, 60)]
+    [InlineData(80, 81)]
+    public void InvalidSplit_RejectsWholeDraft(int width, int height)
+    {
+        var data = new { enabled = false, customZones = new { widthPercent = width, heightPercent = height, splitSecondary = true } };
+        using var reply = JsonDocument.Parse(_bridge.HandleWebMessage(JsonSerializer.Serialize(new { type = "apply", requestId = 7, data }))!);
+        Assert.Equal("invalid-zones", reply.RootElement.GetProperty("error").GetString());
+        Assert.Equal(0, _controller.CommitCount);
+        Assert.True(Settings.Enabled);
+    }
+
+    [Fact]
     public void BuildSnapshotMessage_HasTypeSettings_AndCamelCaseFields()
     {
         var json = _bridge.BuildSnapshotMessage();
@@ -499,7 +535,8 @@ public class SettingsBridgeTests : IDisposable
         public void PauseFor(TimeSpan duration) { Calls.Add(nameof(PauseFor)); }
         public void PauseUntilResumed() { Calls.Add(nameof(PauseUntilResumed)); }
         public void Resume() { Calls.Add(nameof(Resume)); }
-        public void OpenSettings() { Calls.Add(nameof(OpenSettings)); }
+        public Action? SettingsRequested { get; set; }
+        public void OpenSettings() { Calls.Add(nameof(OpenSettings)); SettingsRequested?.Invoke(); }
         public void OpenLogFile() { Calls.Add(nameof(OpenLogFile)); }
         public void OpenLogsFolder() { Calls.Add(nameof(OpenLogsFolder)); }
         public void Exit() { Calls.Add(nameof(Exit)); }

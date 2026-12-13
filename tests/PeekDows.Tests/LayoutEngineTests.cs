@@ -11,6 +11,29 @@ public class LayoutEngineTests
 {
     private readonly LayoutEngine _engine = new();
 
+    [Fact]
+    public void Grid_KeepsEightHighestPrioritiesAndStableTies()
+    {
+        var random = new Random(1226);
+        for (int pass = 0; pass < 500; pass++)
+        {
+            var windows = Enumerable.Range(1, random.Next(101)).Select(id => new ManagedWindow
+            {
+                Hwnd = id,
+                IsPinned = random.Next(5) == 0,
+                IsForeground = id == 4,
+                FirstSeenAt = DateTime.UnixEpoch.AddSeconds(random.Next(5)),
+                LastFocusedAt = id % 3 == 0 ? DateTime.UnixEpoch.AddSeconds(random.Next(7)) : null
+            }).ToList();
+            var expected = windows.OrderByDescending(w => w.IsPinned)
+                .ThenByDescending(w => w.IsForeground)
+                .ThenByDescending(w => w.LastFocusedAt ?? w.FirstSeenAt)
+                .Take(8).Select(w => w.Hwnd);
+            var placements = _engine.CalculateClassicPeekGridPlacements(windows, new(-1920, 0, 1920, 1080), new());
+            Assert.Equal(expected, placements.Select(p => p.Hwnd));
+        }
+    }
+
     public static IEnumerable<object[]> GetResolutions()
     {
         yield return new object[] { new Rect(0, 0, 1366, 768) };

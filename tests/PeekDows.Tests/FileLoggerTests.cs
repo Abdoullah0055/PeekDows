@@ -19,6 +19,7 @@ public class FileLoggerTests : IDisposable
 
     public void Dispose()
     {
+        _logger.Dispose();
         try
         {
             if (Directory.Exists(_tempDir))

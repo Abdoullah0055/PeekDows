@@ -20,6 +20,7 @@ public sealed class WindowIconService : IDisposable
     private readonly FileLogger? _logger;
     private readonly object _lock = new();
     private readonly Dictionary<string, (Bitmap? Bitmap, string Label)> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<nint, (uint Pid, string Key)> _gestureKeys = new();
     private bool _disposed;
 
     public WindowIconService(Func<IntPtr, (Icon? Icon, string Label)>? extractor = null, FileLogger? logger = null)
@@ -53,10 +54,21 @@ public sealed class WindowIconService : IDisposable
         }
     }
 
+    // Called after hiding the overlay, when it no longer borrows the bitmaps.
+    internal void EndGesture()
+    {
+        lock (_lock)
+        {
+            _gestureKeys.Clear();
+            if (_cache.Count > 128) Clear();
+        }
+    }
+
     public void Clear()
     {
         lock (_lock)
         {
+            _gestureKeys.Clear();
             try
             {
                 foreach (var entry in _cache.Values)
@@ -76,15 +88,7 @@ public sealed class WindowIconService : IDisposable
             if (_disposed)
                 return;
             _disposed = true;
-            try
-            {
-                foreach (var entry in _cache.Values)
-                {
-                    try { entry.Bitmap?.Dispose(); } catch { }
-                }
-                _cache.Clear();
-            }
-            catch { }
+            Clear();
         }
     }
 
@@ -113,11 +117,19 @@ public sealed class WindowIconService : IDisposable
 
     private (Bitmap? Icon, string Label) GetEntryDefault(IntPtr hwnd)
     {
+        // The gesture updates every 40 ms. Recheck identity, but resolve the executable
+        // only once per window during this gesture.
+        if (NativeMethods.GetWindowThreadProcessId(hwnd, out uint pid) == 0 || pid == 0)
+            return (null, "?");
+        if (_gestureKeys.TryGetValue(hwnd, out var known) && known.Pid == pid
+            && _cache.TryGetValue(known.Key, out var cached))
+            return cached;
+
         string? exePath = null;
         string label = "?";
         try
         {
-            exePath = ResolveExePath(hwnd, out label);
+            exePath = ResolveExePath(pid, out label);
         }
         catch
         {
@@ -126,7 +138,8 @@ public sealed class WindowIconService : IDisposable
         }
         if (string.IsNullOrEmpty(label))
             label = "?";
-        string key = exePath ?? $"hwnd:{hwnd}";
+        string key = exePath ?? $"hwnd:{hwnd}:{pid}";
+        _gestureKeys[hwnd] = (pid, key);
         if (_cache.TryGetValue(key, out var hit))
             return hit;
         Icon? icon = null;
@@ -172,14 +185,11 @@ public sealed class WindowIconService : IDisposable
         return bmp;
     }
 
-    private static string? ResolveExePath(IntPtr hwnd, out string label)
+    private static string? ResolveExePath(uint pid, out string label)
     {
         label = "?";
         try
         {
-            NativeMethods.GetWindowThreadProcessId(hwnd, out uint pid);
-            if (pid == 0)
-                return null;
             string? path;
             try
             {

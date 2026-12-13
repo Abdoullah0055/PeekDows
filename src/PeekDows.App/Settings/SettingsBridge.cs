@@ -201,9 +201,15 @@ public sealed partial class SettingsBridge
                     DirtyChanged?.Invoke(dirty);
                     return null;
                 case "requestWindows":
-                    var windowsResponse = TryHandleWindowsMessage(type, root);
-                    if (windowsResponse is not null) return windowsResponse;
-                    return Error("windows-provider-missing");
+                    try
+                    {
+                        return TryHandleWindowsMessage(type, root) ?? Error("windows-provider-missing");
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger?.Warn($"SettingsBridge: window refresh failed: {ex.Message}");
+                        return Error("windows-refresh-failed");
+                    }
                 case "pickSoundFile":
                 case "previewSound":
                 case "deleteSoundFile":
@@ -264,6 +270,9 @@ public sealed partial class SettingsBridge
         }
 
         var previous = _controller.CurrentSettings;
+        if (draft.CustomZones is { } zones &&
+            (zones.WidthPercent is < 20 or > 80 || zones.HeightPercent is < 20 or > 80))
+            return Applied(requestId, ok: false, error: "invalid-zones");
         if (IsUnavailableSoundChange(draft.SoundName, previous.ArrangeSoundName))
             return Applied(requestId, ok: false, error: "sound-unavailable");
 

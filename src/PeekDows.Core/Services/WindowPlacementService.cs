@@ -21,18 +21,21 @@ public sealed class WindowPlacementService
     private readonly IWindowAnimator? _animator;
     private readonly Func<bool>? _shouldAnimate;
 
-    public WindowPlacementService() : this(new Win32WindowPositioner(), WindowClassifier.CanArrangeNativeWindow, NativeMethods.IsZoomed, null) { }
+    private static bool IsAvailable(IntPtr hwnd) => NativeMethods.IsWindowVisible(hwnd)
+        && !NativeMethods.IsIconic(hwnd) && WindowClassifier.CanArrangeNativeWindow(hwnd);
 
-    public WindowPlacementService(FileLogger logger) : this(new Win32WindowPositioner(), WindowClassifier.CanArrangeNativeWindow, NativeMethods.IsZoomed, logger) { }
+    public WindowPlacementService() : this(new Win32WindowPositioner(), IsAvailable, NativeMethods.IsZoomed, null) { }
+
+    public WindowPlacementService(FileLogger logger) : this(new Win32WindowPositioner(), IsAvailable, NativeMethods.IsZoomed, logger) { }
 
     public WindowPlacementService(FileLogger logger, UnstableWindowTracker tracker)
-        : this(new Win32WindowPositioner(), WindowClassifier.CanArrangeNativeWindow, NativeMethods.IsZoomed,
+        : this(new Win32WindowPositioner(), IsAvailable, NativeMethods.IsZoomed,
                logger, tracker, hwnd => IsResponsiveProbe(hwnd), null)
     {
     }
 
     public WindowPlacementService(FileLogger logger, UnstableWindowTracker tracker, IWindowAnimator animator, Func<bool> shouldAnimate)
-        : this(new Win32WindowPositioner(), WindowClassifier.CanArrangeNativeWindow, NativeMethods.IsZoomed,
+        : this(new Win32WindowPositioner(), IsAvailable, NativeMethods.IsZoomed,
                logger, tracker, hwnd => IsResponsiveProbe(hwnd), null, null, animator, shouldAnimate)
     {
     }
@@ -91,7 +94,58 @@ public sealed class WindowPlacementService
         return result != IntPtr.Zero;
     }
 
-    public PlacementResult ApplyPlacements(IReadOnlyList<WindowPlacement> placements)
+    private enum Probe { Skipped, Ready, Failed }
+
+    /// <summary>
+    /// Probe foreign UI threads concurrently. All eligibility checks, tracker updates,
+    /// placements and animator calls stay on the original WinForms context.
+    /// A null result means the caller invalidated the whole plan while waiting.
+    /// </summary>
+    public async Task<PlacementResult?> ApplyPlacementsAsync(IReadOnlyList<WindowPlacement> placements,
+        Func<bool> canCommit, Func<IntPtr, bool>? stillCurrent = null)
+    {
+        if (!canCommit()) return null;
+        if (_isResponsive is null || placements.Count == 0)
+            return ApplyCore(placements, null, stillCurrent);
+
+        var probes = new Probe[placements.Count];
+        var pending = new List<int>(placements.Count);
+        for (int i = 0; i < placements.Count; i++)
+        {
+            var p = placements[i];
+            if (p.Hwnd == IntPtr.Zero || p.TargetRect.Width <= 0 || p.TargetRect.Height <= 0 ||
+                !_canArrangeWindow(p.Hwnd) || _tracker?.IsUnstable(p.Hwnd, _nowProvider()) == true)
+                continue;
+            bool zoomed = _isWindowMaximized(p.Hwnd);
+            if ((zoomed && p.Kind == PlacementKind.Maximize) || IsAlreadyPlaced(p, zoomed)) continue;
+            pending.Add(i);
+        }
+
+        if (pending.Count > 0)
+        {
+            // Bound outstanding WM_NULL calls even for uncapped stacked layouts.
+            await Parallel.ForEachAsync(pending,
+                new ParallelOptions { MaxDegreeOfParallelism = 8, TaskScheduler = TaskScheduler.Default },
+                (index, _) =>
+                {
+                    try { probes[index] = _isResponsive(placements[index].Hwnd) ? Probe.Ready : Probe.Failed; }
+                    catch (Exception) { probes[index] = Probe.Failed; }
+                    return ValueTask.CompletedTask;
+                });
+        }
+
+        return canCommit() ? ApplyCore(placements, probes, stillCurrent) : null;
+    }
+
+    private bool IsAlreadyPlaced(WindowPlacement p, bool zoomed) =>
+        !zoomed && p.Kind == PlacementKind.Reposition && !p.BringToFront &&
+        _animator?.IsAnimating(p.Hwnd) != true && _positioner.IsAtTarget(p.Hwnd, p.TargetRect);
+
+    public PlacementResult ApplyPlacements(IReadOnlyList<WindowPlacement> placements) =>
+        ApplyCore(placements, null, null);
+
+    private PlacementResult ApplyCore(IReadOnlyList<WindowPlacement> placements,
+        Probe[]? probes, Func<IntPtr, bool>? stillCurrent)
     {
         if (placements == null || placements.Count == 0)
         {
@@ -109,20 +163,26 @@ public sealed class WindowPlacementService
         int succeeded = 0;
         int failed = 0;
         var errors = new List<string>();
-        var succeededHwnds = new List<IntPtr>();
-        var changedHwnds = new HashSet<IntPtr>();
+        var succeededHwnds = new List<IntPtr>(placements.Count);
+        var changedHwnds = new HashSet<IntPtr>(placements.Count);
 
-        // P-B6 fix: avoid LINQ alloc (Where+ToList+FirstOrDefault) for ≤8 items.
-        WindowPlacement? focus = null;
-        foreach (var p in placements) if (p.BringToFront) { focus = p; break; }
-        foreach (var placement in placements)
+        // Preserve order within each group, including one focus target per monitor.
+        int firstFocus = placements.Count;
+        for (int i = 0; i < placements.Count; i++)
         {
-            if (placement.BringToFront) continue;
-            TryApplyPlacement(placement, ref succeeded, ref failed, errors, succeededHwnds, changedHwnds);
+            var placement = placements[i];
+            if (placement.BringToFront)
+            {
+                firstFocus = Math.Min(firstFocus, i);
+                continue;
+            }
+            TryApplyPlacement(placement, probes?[i], stillCurrent, ref succeeded, ref failed, errors, succeededHwnds, changedHwnds);
         }
-        if (focus != null)
+        for (int i = firstFocus; i < placements.Count; i++)
         {
-            TryApplyPlacement(focus, ref succeeded, ref failed, errors, succeededHwnds, changedHwnds);
+            var placement = placements[i];
+            if (placement.BringToFront)
+                TryApplyPlacement(placement, probes?[i], stillCurrent, ref succeeded, ref failed, errors, succeededHwnds, changedHwnds);
         }
 
         _logger?.Info($"ApplyPlacements completed: attempted={placements.Count}, succeeded={succeeded}, failed={failed}");
@@ -138,7 +198,8 @@ public sealed class WindowPlacementService
         };
     }
 
-    private bool TryApplyPlacement(WindowPlacement placement, ref int succeeded, ref int failed,
+    private bool TryApplyPlacement(WindowPlacement placement, Probe? probe, Func<IntPtr, bool>? stillCurrent,
+        ref int succeeded, ref int failed,
         List<string> errors, List<IntPtr> succeededHwnds, HashSet<IntPtr> changedHwnds)
     {
         try
@@ -154,7 +215,7 @@ public sealed class WindowPlacementService
                 return false;
             }
 
-            if (!_canArrangeWindow(placement.Hwnd))
+            if (!_canArrangeWindow(placement.Hwnd) || stillCurrent?.Invoke(placement.Hwnd) == false)
             {
                 failed++;
                 var msg = $"Window is not eligible for placement: hwnd={placement.Hwnd}, slot={placement.SlotId}";
@@ -175,6 +236,7 @@ public sealed class WindowPlacementService
             bool isMaximized = _isWindowMaximized(placement.Hwnd);
             if (placement.Kind == PlacementKind.Maximize && isMaximized)
             {
+                _animator?.Cancel(placement.Hwnd);
                 _logger?.Info($"Placement skipped (already maximized): hwnd={placement.Hwnd}, slot={placement.SlotId}");
                 succeeded++;
                 succeededHwnds.Add(placement.Hwnd);
@@ -195,10 +257,23 @@ public sealed class WindowPlacementService
                 return false;
             }
 
-            // Hung-window probe: never issue a blocking SetWindowPos against a window whose
-            // thread is not pumping messages. The probe is bounded (~200ms) so PeekDows's UI
-            // thread can never stall on a frozen target.
-            if (_isResponsive is not null && !_isResponsive(placement.Hwnd))
+            // Only a pure geometry request can be satisfied without contacting the
+            // owning UI thread. A pending animation could still move it off target.
+            if (IsAlreadyPlaced(placement, isMaximized))
+            {
+                succeeded++;
+                succeededHwnds.Add(placement.Hwnd);
+                return true;
+            }
+
+            // The target changed after the preflight. Never move an unprobed window.
+            if (probe == Probe.Skipped)
+            {
+                failed++;
+                errors.Add($"Placement skipped: target changed before commit, hwnd={placement.Hwnd}");
+                return false;
+            }
+            if (probe == Probe.Failed || (probe is null && _isResponsive?.Invoke(placement.Hwnd) == false))
             {
                 _tracker?.MarkUnstable(placement.Hwnd, now, "not-responding-placement");
                 failed++;
@@ -210,7 +285,7 @@ public sealed class WindowPlacementService
 
             // The responsiveness probe can wait for the app's thread. Recheck the target
             // before issuing a restore, resize or maximize against a stale handle.
-            if (_isResponsive is not null && !_canArrangeWindow(placement.Hwnd))
+            if (probe is null && _isResponsive is not null && !_canArrangeWindow(placement.Hwnd))
             {
                 failed++;
                 var msg = $"Window is no longer eligible for placement: hwnd={placement.Hwnd}, slot={placement.SlotId}";
@@ -249,6 +324,7 @@ public sealed class WindowPlacementService
                 _logger?.Info($"Animation declined for hwnd={placement.Hwnd}, falling back to instant placement");
             }
 
+            _animator?.Cancel(placement.Hwnd);
             if (placement.Kind == PlacementKind.Maximize)
             {
                 _logger?.Info($"MaximizeWindow called: hwnd={placement.Hwnd}");

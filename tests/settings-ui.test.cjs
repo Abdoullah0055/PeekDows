@@ -465,30 +465,25 @@ test("Cancel after a failed Save restores the last deferred snapshot", () => {
   `);
 });
 
-test("a duration scroll updates the draft before snapping, including while Save is pending", () => {
+test("a hidden duration selector keeps its hours and edits made while Save is pending", () => {
   runInSettingsPage(`
-    adoptSnapshot({ animate: true, soundAutoOffMinutes: 0 });
-    runTimers(60);
+    adoptSnapshot({ animate: true, soundAutoOffMinutes: 75 });
+    assert.equal($("durH").value, "1");
+    assert.equal($("durM").value, "15");
     editCheckbox("animate", false);
     $("saveBtn").click();
     const request = sent.at(-1);
     const minutes = $("durM");
 
-    minutes.scrollTop = 74;
-    minutes.scroll();
-    assert.equal(state.draft.soundAutoOffMinutes, 2);
-    assert.equal(minutes.scrollTop, 74);
-    receive({ type: "applied", requestId: request.requestId, ok: true, data: { animate: false, soundAutoOffMinutes: 0 } });
-    assert.equal(state.draft.soundAutoOffMinutes, 2);
+    minutes.value = "2";
+    minutes.change();
+    assert.equal(state.draft.soundAutoOffMinutes, 62);
+    receive({ type: "applied", requestId: request.requestId, ok: true, data: { animate: false, soundAutoOffMinutes: 75 } });
+    assert.equal(state.draft.soundAutoOffMinutes, 62);
     assert.equal(state.dirty, true);
-
-    minutes.scrollTop = 104;
-    minutes.scroll();
-    assert.equal(state.draft.soundAutoOffMinutes, 3);
-    assert.equal(minutes.scrollTop, 104);
-    runTimers(110);
-    assert.equal(minutes.scrollTop, 90);
-    assert.equal(state.draft.soundAutoOffMinutes, 3);
+    $("cancelBtn").click();
+    assert.equal(minutes.value, "15");
+    assert.equal(state.draft.soundAutoOffMinutes, 75);
   `);
 });
 
@@ -514,6 +509,42 @@ test("a hotkey capture started during Save survives the reply and keeps the new 
   `);
 });
 
+test("pin editing matches the native engine even without the exe suffix", () => {
+  runInSettingsPage(`
+    adoptSnapshot({ appRules: [{process:"Notes", action:"pin", slot:"C"}] });
+    assert.equal(pinnedSlotFor("notes.exe"), "C");
+    setPin("notes.exe", "A");
+    assert.equal(state.draft.appRules.length, 1);
+    assert.equal(pinnedSlotFor("NOTES"), "A");
+    setPin("notes", "Off");
+    assert.equal(state.draft.appRules.length, 0);
+  `);
+});
+
+test("reverting the last change loads deferred tray edits and clears the banner", () => {
+  runInSettingsPage(`
+    adoptSnapshot({animate:true, autoArrange:false});
+    editCheckbox("animate",false);
+    onExternalChange({animate:true, autoArrange:true});
+    editCheckbox("animate",true);
+    assert.equal(state.draft.autoArrange,true);
+    assert.equal($("externalBanner").hidden,true);
+    assert.equal(state.dirty,false);
+  `);
+});
+
+test("a reverted pending save still locks layout commands", () => {
+  runInSettingsPage(`
+    adoptSnapshot({enabled:true,animate:false});
+    editCheckbox("animate",true);
+    $("saveBtn").click();
+    editCheckbox("animate",false);
+    for (const id of ["editLayoutProfiles","importLayout","previewArrange","exportLayout"]) {
+      assert.equal($(id).disabled,true);
+    }
+  `);
+});
+
 test("custom preview draws the configured splits and clears inactive slots", () => {
   runInSettingsPage(`
     state.snapshot = { customZones: { widthPercent: 65, heightPercent: 45, splitSecondary: true } };
@@ -526,6 +557,39 @@ test("custom preview draws the configured splits and clears inactive slots", () 
     renderPreview("Small", "Custom");
     assert.equal($("slotB").style.height, "100%");
     assert.equal($("slotC").style.display, "none");
+  `);
+});
+
+test("custom zone sliders edit a draft, warn before arranging and reset on discard", () => {
+  runInSettingsPage(`
+    adoptSnapshot({enabled:true,layoutMode:"Custom",customZones:{widthPercent:60,splitSecondary:false,heightPercent:50}});
+    $("zoneWidth").value="72";
+    $("zoneWidth").input();
+    $("splitRight").checked=true;
+    $("splitRight").input();
+    assert.equal($("slotA").style.width,"72%");
+    assert.equal($("slotC").style.top,"50%");
+    assert.equal(state.snapshot.customZones.widthPercent,60);
+    assert.match($("unsaved").textContent,/rearrange/);
+    $("cancelBtn").click();
+    assert.equal($("zoneWidth").value,"60");
+    assert.equal($("heightControl").hidden,true);
+    assert.equal(state.dirty,false);
+  `);
+});
+
+test("window discovery can be retried after a bridge error", () => {
+  runInSettingsPage(`
+    adoptSnapshot({enabled:true});
+    requestWindows();
+    requestWindows();
+    assert.equal(sent.filter(x=>x.type==="requestWindows").length,1);
+    receive({type:"error",code:"windows-refresh-failed"});
+    assert.match($("windowsEmpty").textContent,/Refresh/);
+    $("ignoredRefresh").click();
+    assert.equal(sent.filter(x=>x.type==="requestWindows").length,2);
+    receive({type:"windows",data:[]});
+    assert.match($("windowsEmpty").textContent,/No windows/);
   `);
 });
 

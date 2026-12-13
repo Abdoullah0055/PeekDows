@@ -14,6 +14,7 @@ public sealed class VirtualDesktopService : IVirtualDesktopService
 {
     // P-A4/P-C7 fix: lazy COM + TTL cache per-hwnd (cold COM ~0.2ms each, avoid N calls).
     private const int CacheTtlMs = 800;
+    private const int MaxCacheEntries = 1024;
     private readonly Lazy<IVirtualDesktopManager?> _lazyManager;
     private IVirtualDesktopManager? _injectedManager;
     private bool _usesInjected;
@@ -104,7 +105,12 @@ public sealed class VirtualDesktopService : IVirtualDesktopService
             _logger?.Warn($"VirtualDesktopService: IsWindowOnCurrentVirtualDesktop exception for hwnd={hwnd}: {ex.Message}, falling back to true");
             result = true;
         }
-        lock (_cacheLock) _cache[hwnd] = (result, nowTicks);
+        lock (_cacheLock)
+        {
+            // The TTL bounds freshness, not the number of closed windows retained.
+            if (_cache.Count >= MaxCacheEntries && !_cache.ContainsKey(hwnd)) _cache.Clear();
+            _cache[hwnd] = (result, nowTicks);
+        }
         return result;
     }
 

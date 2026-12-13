@@ -96,6 +96,12 @@ public sealed partial class SettingsBridge
             changed = true;
         }
 
+        if (draft.CustomZones is { } zones && settings.CustomZones != zones)
+        {
+            settings.CustomZones = zones;
+            changed = true;
+        }
+
         if (draft.AppRules is { } rules)
         {
             var clean = Core.Services.AppRuleService.CleanRules(rules);

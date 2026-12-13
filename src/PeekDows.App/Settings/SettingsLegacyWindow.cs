@@ -96,6 +96,7 @@ public class SettingsLegacyWindow : Form
         };
         cancelButton.Click += (s, e) => Close();
         ignored.Controls.Add(cancelButton);
+        SettingsTheme.Apply(this);
     }
 
     private void AddFallbackSettings(TabControl tabs, IPeekDowsController controller)

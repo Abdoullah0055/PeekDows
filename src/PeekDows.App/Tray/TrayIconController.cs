@@ -5,6 +5,7 @@ using System.Windows.Forms;
 using PeekDows.App.Settings;
 using PeekDows.Core.Models;
 using PeekDows.Core.Services;
+using PeekDows.Core.Win32;
 
 namespace PeekDows.App.Tray;
 
@@ -78,16 +79,25 @@ public class TrayIconController : IDisposable
             }
 
             _settingsWindow = window;
-            _settingsWindow.Show();
         }
-        else
-        {
-            if (_settingsWindow.WindowState == FormWindowState.Minimized)
-            {
-                _settingsWindow.WindowState = FormWindowState.Normal;
-            }
-            _settingsWindow.BringToFront();
-        }
+
+        ShowSettingsWindow(_settingsWindow);
+    }
+
+    private static void ShowSettingsWindow(Form window)
+    {
+        if (!window.Visible) window.Show();
+        if (window.IsDisposed || window.Disposing) return;
+
+        // A launcher can force SW_HIDE on the first ShowWindow call even though
+        // WinForms considers the form visible. BringToFront alone can't undo it.
+        if (NativeMethods.IsIconic(window.Handle))
+            NativeMethods.ShowWindow(window.Handle, NativeMethods.SW_RESTORE);
+        else if (!NativeMethods.IsWindowVisible(window.Handle))
+            NativeMethods.ShowWindow(window.Handle, NativeMethods.SW_SHOW);
+
+        window.BringToFront();
+        window.Activate();
     }
 
     private void ReplaceFailedSettingsHost(SettingsHostForm host, string reason)
@@ -99,7 +109,7 @@ public class TrayIconController : IDisposable
 
         var legacy = new SettingsLegacyWindow(_controller);
         _settingsWindow = legacy;
-        legacy.Show();
+        ShowSettingsWindow(legacy);
     }
 
     private void OnStateChanged(RuntimeState state)

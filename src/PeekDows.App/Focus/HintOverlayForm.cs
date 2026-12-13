@@ -137,7 +137,12 @@ public sealed class HintOverlayForm : Form
         IReadOnlyList<(DirectionalFocusSlot Slot, Bitmap? Icon, string Label)> populated,
         DirectionalFocusSlot? activeSlot)
     {
-        _populated = populated?.ToArray() ?? Array.Empty<(DirectionalFocusSlot Slot, Bitmap? Icon, string Label)>();
+        // The reveal and highlight have their own timer. A held gesture does not
+        // require a fresh bitmap and layered-window update for an identical scene.
+        bool unchanged = Visible && _activeSlot == activeSlot && _ulwFailures == 0 &&
+            populated is not null && _populated.SequenceEqual(populated);
+        if (!unchanged)
+            _populated = populated?.ToArray() ?? Array.Empty<(DirectionalFocusSlot Slot, Bitmap? Icon, string Label)>();
         if (_activeSlot != activeSlot)
         {
             _activeSlot = activeSlot;
@@ -147,11 +152,15 @@ public sealed class HintOverlayForm : Form
         float scale = DeviceDpi / 96f;
         int box = (int)Math.Round(BaseBox * scale);
         if (Width != box)
+        {
+            unchanged = false;
             Size = new Size(box, box);
+        }
 
         var area = Screen.FromPoint(anchor).WorkingArea;
         int x = Math.Clamp(anchor.X - Width / 2, area.Left, Math.Max(area.Left, area.Right - Width));
         int y = Math.Clamp(anchor.Y - Height / 2, area.Top, Math.Max(area.Top, area.Bottom - Height));
+        if (unchanged && Location == new Point(x, y)) return;
         Location = new Point(x, y);
 
         if (!IsHandleCreated)
@@ -173,6 +182,7 @@ public sealed class HintOverlayForm : Form
         _pop = 0;
         _lastPaintedActive = null;
         Hide();
+        _populated = [];
     }
 
     protected override void OnPaint(PaintEventArgs e)

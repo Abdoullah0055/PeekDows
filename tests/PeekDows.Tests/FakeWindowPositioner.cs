@@ -8,6 +8,8 @@ namespace PeekDows.Tests;
 public class FakeWindowPositioner : IWindowPositioner
 {
     private readonly HashSet<IntPtr> _failHwnds;
+    public Rect? LiveRect { get; set; }
+    public bool IsAtTarget(IntPtr hwnd, Rect target) => LiveRect == target;
     public List<(IntPtr Hwnd, Rect Rect, bool BringToFront)> Calls { get; } = [];
 
     public FakeWindowPositioner()

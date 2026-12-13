@@ -27,6 +27,7 @@ public sealed class ForegroundWatchService : IDisposable
 
     private LayoutSample? _prev;
     private IntPtr _lastHwnd = IntPtr.Zero;
+    private uint _lastPid;
     private string _lastProcName = "?";
     private bool _gestureActive;
     private bool _disposed;
@@ -277,27 +278,29 @@ public sealed class ForegroundWatchService : IDisposable
                 return;
             }
 
-            var cur = new LayoutSample(hkl, tid);
-
             // Captured BEFORE _lastHwnd is updated below (proc-name cache).
-            bool sameHwnd = hwnd == _lastHwnd;
+            bool sameHwnd = hwnd == _lastHwnd && pid == _lastPid;
+            if (sameHwnd && _prev?.Hkl == hkl && _prev.ThreadId == tid) return;
+            var cur = new LayoutSample(hkl, tid);
 
             // Resolve the process name only when the foreground window changed
             // (caches _lastHwnd/_lastProcName); keep the previous tick's name
             // for Taskmgr open-edge detection.
             string prevProc = _lastProcName;
             string procName;
-            if (hwnd != _lastHwnd)
+            if (!sameHwnd)
             {
                 try
                 {
-                    procName = Process.GetProcessById((int)pid).ProcessName;
+                    using var process = Process.GetProcessById((int)pid);
+                    procName = process.ProcessName;
                 }
                 catch
                 {
                     procName = "?";
                 }
                 _lastHwnd = hwnd;
+                _lastPid = pid;
                 _lastProcName = procName;
             }
             else

@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Text;
 using PeekDows.Core.Models;
 using PeekDows.Core.Win32;
 
@@ -207,18 +206,22 @@ public class WindowClassifier
         return false;
     }
 
+    [ThreadStatic] private static char[]? _classBuffer;
+
     /// <summary>Rechecks notification eligibility before changing a previously discovered window.</summary>
     public static bool CanArrangeNativeWindow(IntPtr hwnd)
     {
-        var className = new StringBuilder(256);
-        return NativeMethods.GetClassName(hwnd, className, className.Capacity) != 0
+        // Always re-read the class and styles. Cache storage only, never HWND eligibility.
+        var buffer = _classBuffer ??= new char[256];
+        int length = NativeMethods.GetClassName(hwnd, buffer, buffer.Length);
+        return length > 0
             && NativeMethods.TryGetWindowStyles(hwnd, out uint style, out uint extendedStyle)
-            && !IsNotificationSurface(className.ToString(), style, extendedStyle);
+            && !IsNotificationSurface(buffer.AsSpan(0, length), style, extendedStyle);
     }
 
-    private static bool IsNotificationSurface(string className, uint style, uint extendedStyle)
+    private static bool IsNotificationSurface(ReadOnlySpan<char> className, uint style, uint extendedStyle)
     {
-        if (NotificationClasses.Contains(className)) return true;
+        if (NotificationClasses.GetAlternateLookup<ReadOnlySpan<char>>().Contains(className)) return true;
         if ((extendedStyle & NativeMethods.WS_EX_APPWINDOW) != 0) return false;
         if ((extendedStyle & NativeMethods.WS_EX_NOACTIVATE) != 0) return true;
 

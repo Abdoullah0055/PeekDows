@@ -187,6 +187,12 @@ public sealed class AutoArrangeService : IDisposable
             return;
         }
 
+        if (delayMs <= 0)
+        {
+            TriggerArrangeNow();
+            return;
+        }
+
         _logger.Info($"AutoArrange scheduling arrange after stabilization delay={delayMs}");
         _pendingDelayTimer = new System.Windows.Forms.Timer { Interval = delayMs };
         _pendingDelayTimer.Tick += OnPendingDelayTick;

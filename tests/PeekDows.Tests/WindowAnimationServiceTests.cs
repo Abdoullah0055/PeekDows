@@ -25,6 +25,8 @@ public class WindowAnimationServiceTests
         public List<IntPtr> RestoreCalls = new();
         public bool FailSetWindowPos;
         public bool MouseButtonsPressed;
+        public uint OwnerId = 10;
+        public uint GetOwnerId(IntPtr hwnd) => OwnerId;
 
         public bool IsWindow(IntPtr hwnd) => !InvalidWindows.Contains(hwnd);
         public bool CanArrangeWindow(IntPtr hwnd) => IsWindow(hwnd) && !NotificationWindows.Contains(hwnd);
@@ -64,6 +66,241 @@ public class WindowAnimationServiceTests
     }
 
     private static IntPtr H(int id) => (IntPtr)id;
+
+    private sealed class SwitchedDesktop : IVirtualDesktopService
+    {
+        public bool IsWindowOnCurrentVirtualDesktop(IntPtr hwnd) => true;
+        public bool IsWindowOnCurrentVirtualDesktopNow(IntPtr hwnd) => hwnd != H(1);
+    }
+
+    [Theory]
+    [InlineData(1, false)] // Left the desktop during verification delay.
+    [InlineData(2, false)] // Mouse held over this window.
+    [InlineData(3, false)] // Animation still active.
+    [InlineData(4, true)]
+    public void CustomRetry_RespectsLiveDesktopAndInteraction(int handle, bool expected)
+    {
+        var (svc, api, _) = Create();
+        using var animator = svc;
+        api.Rects[H(3)] = StartRect;
+        svc.Begin(H(3), TargetRect, PlacementKind.Reposition);
+        api.MouseButtonsPressed = true;
+        api.WindowUnderCursor = H(2);
+        Assert.Equal(expected, PeekDows.App.PeekDowsAppContext.CanRetryCustomPlacement(
+            H(handle), new SwitchedDesktop(), svc));
+    }
+
+    [Theory]
+    [InlineData(PlacementKind.Reposition)]
+    [InlineData(PlacementKind.Maximize)]
+    public void Pause_LeavesGrabbedWindowAloneAndSettlesOthers(PlacementKind kind)
+    {
+        var (svc, api, clock) = Create();
+        using var animator = svc;
+        var grabs = new List<IntPtr>();
+        svc.Grabbed += grabs.Add;
+        api.Rects[H(2)] = StartRect;
+        svc.Begin(H(1), TargetRect, kind);
+        svc.Begin(H(2), TargetRect, PlacementKind.Reposition);
+        clock.AdvanceMs(70);
+        var dragged = new Rect(400, 20, 900, 550);
+        api.Rects[H(1)] = dragged;
+        api.MouseButtonsPressed = true;
+        api.WindowUnderCursor = H(1);
+
+        svc.SnapAllToTarget();
+
+        Assert.Equal(H(1), Assert.Single(grabs));
+        Assert.Equal(dragged, api.Rects[H(1)]);
+        Assert.Empty(api.MaximizeCalls);
+        Assert.Equal(TargetRect, api.Rects[H(2)]);
+        Assert.False(svc.IsAnimating(H(1)));
+        Assert.False(svc.IsAnimating(H(2)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RecycledHandle_CannotReceivePreviousOwnersResize(bool snap)
+    {
+        var (svc, api, clock) = Create();
+        using var animator = svc;
+        svc.Begin(1, TargetRect, PlacementKind.Reposition);
+        api.OwnerId = 11;
+        clock.AdvanceMs(150);
+        if (snap) svc.SnapAllToTarget();
+        else svc.Tick();
+        Assert.False(svc.IsAnimating(1));
+        Assert.Empty(api.SetWindowPosCalls);
+    }
+
+    [Fact]
+    public void Frames_KeepSharedEdgesAcrossNegativeAndOddCoordinates()
+    {
+        var leftStart = new Rect(-1920, 0, 961, 1080);
+        var rightStart = new Rect(-959, 0, 959, 1080);
+        var leftEnd = new Rect(-1439, 0, 575, 900);
+        var rightEnd = new Rect(-864, 0, 864, 900);
+        for (int ms = 0; ms <= 150; ms++)
+        {
+            var progress = WindowAnimationService.EaseOutCubic(ms / 150.0);
+            var left = WindowAnimationService.LerpRect(leftStart, leftEnd, progress);
+            var right = WindowAnimationService.LerpRect(rightStart, rightEnd, progress);
+            Assert.Equal(left.Right, right.Left);
+            Assert.Equal(0, right.Right);
+            Assert.Equal(left.Height, right.Height);
+        }
+    }
+
+    [Fact]
+    public void AdjacentAnimatedEdges_DoNotOpenOnePixelSeam()
+    {
+        var left = WindowAnimationService.LerpRect(new Rect(0, 0, 500, 600), new Rect(1, 0, 501, 600), 0.5);
+        var right = WindowAnimationService.LerpRect(new Rect(500, 0, 400, 600), new Rect(502, 0, 400, 600), 0.5);
+        Assert.Equal(501, left.Right);
+        Assert.Equal(left.Right, right.Left);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TinyChangeOrRaiseAtTarget_IsNotLost(bool raise)
+    {
+        var (svc, _, _) = Create();
+        using var animator = svc;
+        var positioner = new FakeWindowPositioner();
+        var placement = new WindowPlacementService(positioner, _ => true, _ => false, null, null,
+            _ => true, null, animator: svc, shouldAnimate: () => true);
+        var target = raise ? StartRect : StartRect with { Width = 801 };
+        placement.ApplyPlacements([new() { Hwnd = 1, TargetRect = target, BringToFront = raise }]);
+        var call = Assert.Single(positioner.Calls);
+        Assert.Equal(target, call.Rect);
+        Assert.Equal(raise, call.BringToFront);
+    }
+
+    [Fact]
+    public void RestoreToWorkArea_StillPlacesWhenRestoredBoundsAreSmaller()
+    {
+        var (svc, api, _) = Create();
+        using var animator = svc;
+        var positioner = new FakeWindowPositioner();
+        var placement = new WindowPlacementService(positioner, _ => true, _ => true, null, null,
+            _ => true, (_, _) => true, animator: svc, shouldAnimate: () => true);
+        placement.ApplyPlacements([new() { Hwnd = 1, TargetRect = api.GetWorkAreaForWindow(1),
+            Kind = PlacementKind.RestoreAndReposition }]);
+        Assert.Equal(new Rect(0, 0, 1920, 1080), Assert.Single(positioner.Calls).Rect);
+    }
+
+    [Theory]
+    [InlineData(PlacementKind.Reposition)]
+    [InlineData(PlacementKind.Maximize)]
+    public void LateGrab_WinsEvenOnLastFrame(PlacementKind kind)
+    {
+        var (svc, api, clock) = Create();
+        using var animator = svc;
+        svc.Begin(H(1), TargetRect, kind);
+        clock.AdvanceMs(165);
+        api.MouseButtonsPressed = true;
+        api.WindowUnderCursor = H(1);
+        api.Rects[H(1)] = new Rect(-700, 50, 600, 500);
+        svc.Tick();
+        Assert.Empty(api.SetWindowPosCalls);
+        Assert.Empty(api.MaximizeCalls);
+        Assert.False(svc.IsAnimating(H(1)));
+    }
+
+    [Fact]
+    public void TinyResize_LandsWithinThreeFrames()
+    {
+        var (svc, api, clock) = Create();
+        using var animator = svc;
+        var target = StartRect with { Width = 804 };
+        svc.Begin(H(1), target, PlacementKind.Reposition);
+        for (int i = 0; i < 3; i++)
+        {
+            clock.AdvanceMs(16);
+            svc.Tick();
+        }
+        Assert.Equal(target, api.Rects[H(1)]);
+        Assert.False(svc.IsAnimating(H(1)));
+    }
+
+    [Fact]
+    public void SlowConsumer_SkipsQueuedIntermediateSizesButAlwaysGetsFinal()
+    {
+        var (svc, api, clock) = Create();
+        using var animator = svc;
+        svc.Begin(1, TargetRect, PlacementKind.Reposition);
+        for (int i = 0; i < 10; i++)
+        {
+            api.Rects[1] = StartRect; // the last posted resize is still pending
+            clock.AdvanceMs(16);
+            svc.Tick();
+        }
+        Assert.InRange(api.SetWindowPosCalls.Count, 2, 4);
+        Assert.Equal(TargetRect, api.SetWindowPosCalls[^1].Rect);
+    }
+
+    [Fact]
+    public void SmallResize_OnlyWritesDistinctFramesAndLandsExactly()
+    {
+        var (svc, api, clock) = Create();
+        using var animator = svc;
+        var target = StartRect with { Width = 804 };
+        svc.Begin(H(1), target, PlacementKind.Reposition);
+        for (int i = 0; i < 10; i++)
+        {
+            clock.AdvanceMs(16);
+            svc.Tick();
+        }
+        Assert.Equal(target, api.Rects[H(1)]);
+        Assert.InRange(api.SetWindowPosCalls.Count, 2, 4);
+        Assert.False(svc.IsAnimating(H(1)));
+    }
+
+    [Fact]
+    public void RepeatRequest_DoesNotRestartTransition()
+    {
+        var (svc, api, clock) = Create();
+        using var animator = svc;
+        svc.Begin(H(1), TargetRect, PlacementKind.Reposition);
+        clock.AdvanceMs(75);
+        svc.Tick();
+        svc.Begin(H(1), TargetRect, PlacementKind.Reposition);
+        clock.AdvanceMs(75);
+        svc.Tick();
+        Assert.Equal(TargetRect, api.Rects[H(1)]);
+        Assert.False(svc.IsAnimating(H(1)));
+    }
+
+    [Fact]
+    public void FinalWriteFailure_TripsCooldown()
+    {
+        var api = new FakeAnimationApi();
+        var clock = new FakeClock();
+        var tracker = new UnstableWindowTracker(clock.Get);
+        using var svc = new WindowAnimationService(api, clock.Get, tracker);
+        api.Rects[H(1)] = StartRect;
+        svc.Begin(H(1), TargetRect, PlacementKind.Reposition);
+        api.FailSetWindowPos = true;
+        clock.AdvanceMs(150);
+        svc.Tick();
+        Assert.True(tracker.IsUnstable(H(1)));
+    }
+
+    [Fact]
+    public void SupersedingInstantMove_CancelsOldAnimation()
+    {
+        var (svc, api, clock) = Create();
+        using var animator = svc;
+        svc.Begin(H(1), TargetRect, PlacementKind.Reposition);
+        var placement = new WindowPlacementService(new FakeWindowPositioner(), _ => true, _ => false,
+            null, null, _ => true, null, animator: svc, shouldAnimate: () => false);
+        placement.ApplyPlacements([new() { Hwnd = H(1), TargetRect = StartRect, SlotId = "A" }]);
+        clock.AdvanceMs(160);
+        svc.Tick();
+        Assert.Empty(api.SetWindowPosCalls);
+    }
 
     private static (WindowAnimationService svc, FakeAnimationApi api, FakeClock clock) Create()
     {

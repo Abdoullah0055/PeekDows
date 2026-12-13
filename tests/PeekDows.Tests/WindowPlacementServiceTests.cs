@@ -13,6 +13,82 @@ public class WindowPlacementServiceTests
     private readonly FakeWindowPositioner _fake;
     private readonly WindowPlacementService _service;
 
+    [Fact]
+    public async Task AsyncProbes_AreOffThreadAndCanBeInvalidatedBeforeAnyWrite()
+    {
+        using var release = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var service = new WindowPlacementService(_fake, _ => true, _ => true, null, null,
+            _ =>
+            {
+                entered.TrySetResult();
+                return release.Wait(TimeSpan.FromSeconds(5));
+            }, (_, _) => throw new InvalidOperationException("Stale plan must not restore"));
+        bool active = true;
+        var pending = service.ApplyPlacementsAsync(
+            [new() { Hwnd = 1, TargetRect = new Rect(0, 0, 600, 400) }], () => active);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(pending.IsCompleted);
+            active = false;
+        }
+        finally { release.Set(); }
+        Assert.Null(await pending);
+        Assert.Empty(_fake.Calls);
+    }
+
+    [Fact]
+    public async Task AsyncProbes_SkipUnchangedAndUnstableAndRejectChangedOwners()
+    {
+        var target = new Rect(0, 0, 700, 500);
+        var tracker = new UnstableWindowTracker();
+        tracker.MarkUnstable(3);
+        var probes = new System.Collections.Concurrent.ConcurrentBag<nint>();
+        _fake.LiveRect = target;
+        var service = CreateHardenedService(_fake, tracker, h => { probes.Add(h); return h != 5; });
+        var plan = Enumerable.Range(1, 6).Select(id => new WindowPlacement
+        {
+            Hwnd = id, TargetRect = id == 1 ? target : target with { Left = id }, BringToFront = id == 2
+        }).ToArray();
+        var result = await service.ApplyPlacementsAsync(plan, () => true, h => h != 4);
+        Assert.NotNull(result);
+        Assert.Equal(new nint[] { 2, 4, 5, 6 }, probes.Order());
+        Assert.Equal(new nint[] { 6, 2 }, _fake.Calls.Select(c => c.Hwnd));
+        Assert.Equal(3, result.SucceededCount);
+        Assert.Equal(3, result.FailedCount);
+        Assert.True(tracker.IsUnstable(5));
+        Assert.False(tracker.IsUnstable(4));
+    }
+
+    [Fact]
+    public void AlreadyAtTarget_SkipsBlockingProbeAndKeepsUndoClean()
+    {
+        var rect = new Rect(10, 10, 600, 500);
+        _fake.LiveRect = rect;
+        int probes = 0;
+        var service = new WindowPlacementService(_fake, _ => true, _ => false, null, null,
+            _ => { probes++; return true; }, null);
+        var result = service.ApplyPlacements([new() { Hwnd = 1, TargetRect = rect }]);
+        Assert.Equal(0, probes);
+        Assert.Empty(_fake.Calls);
+        Assert.Empty(result.ChangedHwnds);
+        Assert.Equal((nint)1, Assert.Single(result.SucceededHwnds));
+    }
+
+    [Fact]
+    public void MultiplePriorityWindows_AllAppliedAfterNormalWindows()
+    {
+        var rect = new Rect(0, 0, 600, 500);
+        var result = _service.ApplyPlacements([
+            new() { Hwnd = 1, TargetRect = rect, BringToFront = true },
+            new() { Hwnd = 2, TargetRect = rect },
+            new() { Hwnd = 3, TargetRect = rect, BringToFront = true }
+        ]);
+        Assert.Equal(new nint[] { 2, 1, 3 }, _fake.Calls.Select(c => c.Hwnd));
+        Assert.Equal(3, result.SucceededCount);
+    }
+
     public WindowPlacementServiceTests()
     {
         _fake = new FakeWindowPositioner();
@@ -457,6 +533,7 @@ public class WindowPlacementServiceTests
         }
 
         public bool IsAnimating(IntPtr hwnd) => Begins.Any(b => b.Hwnd == hwnd);
+        public void Cancel(IntPtr hwnd) => Begins.RemoveAll(b => b.Hwnd == hwnd);
         public void SnapAllToTarget() => SnapAllCalls++;
     }
 

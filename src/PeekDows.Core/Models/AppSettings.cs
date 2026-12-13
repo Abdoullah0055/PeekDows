@@ -42,7 +42,7 @@ public sealed class AppSettings
     public bool AllowRepositionMaximizedWindows { get; set; } = false;
 
     /// <summary>
-    /// When true (default), placements are animated (150ms ease-out tween; maximize uses
+    /// When true (default), placements are animated (up to 150ms ease-out, maximize uses
     /// tween-then-snap). When false, placements apply instantly — the exact pre-animation
     /// behavior. Toggleable from the tray menu.
     /// </summary>

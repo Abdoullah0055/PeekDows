@@ -13,6 +13,35 @@ public class WindowDiscoveryServiceTests
     private readonly AppSettings _settings;
     private readonly WindowClassifier _classifier;
 
+    [Fact]
+    public void NativeEligibility_SteadyStateDoesNotAllocatePerFrame()
+    {
+        using var form = new Form();
+        var hwnd = form.Handle;
+        Assert.True(WindowClassifier.CanArrangeNativeWindow(hwnd));
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        bool eligible = true;
+        for (int i = 0; i < 100; i++)
+            eligible &= WindowClassifier.CanArrangeNativeWindow(hwnd);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.True(eligible);
+        Assert.True(allocated < 1024, $"100 checks allocated {allocated} bytes");
+    }
+
+    [Fact]
+    public void RecycledHandle_ReportsBothProcesses()
+    {
+        var service = CreateService([MakeRaw(18)], [new RawWindowInfo
+        {
+            Hwnd = 18, ProcessId = 1000001, ProcessName = "other.exe", Title = "Other",
+            IsVisible = true, CurrentRect = new Rect(0, 0, 800, 600)
+        }]);
+        service.Refresh(_classifier);
+        var diff = service.Refresh(_classifier);
+        Assert.Equal(1234, Assert.Single(diff.Removed).ProcessId);
+        Assert.Equal(1000001, Assert.Single(diff.Added).ProcessId);
+    }
+
     public WindowDiscoveryServiceTests()
     {
         _settings = new AppSettings();

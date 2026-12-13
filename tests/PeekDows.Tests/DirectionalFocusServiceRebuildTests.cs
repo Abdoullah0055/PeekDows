@@ -622,6 +622,7 @@ public class DirectionalFocusServiceRebuildTests
         public HashSet<IntPtr> Animating = new();
         public AnimationStartResult Begin(IntPtr hwnd, Rect targetRect, PlacementKind kind, bool bringToFront = false) => AnimationStartResult.Started;
         public bool IsAnimating(IntPtr hwnd) => Animating.Contains(hwnd);
+        public void Cancel(IntPtr hwnd) => Animating.Remove(hwnd);
         public void SnapAllToTarget() { }
     }
 

@@ -17,7 +17,7 @@ internal sealed class LayoutProfilesForm : Form
     private readonly NumericUpDown _width = new() { Minimum = 20, Maximum = 80, Width = 62 };
     private readonly NumericUpDown _height = new() { Minimum = 20, Maximum = 80, Width = 62 };
     private readonly TextBox _rules = new() { Multiline = true, ScrollBars = ScrollBars.Vertical, Width = 395, Height = 100 };
-    private readonly Panel _zonePreview = new() { Width = 395, Height = 73, BackColor = Color.AliceBlue };
+    private readonly Panel _zonePreview = new() { Width = 395, Height = 73 };
     private Target? _current;
 
     internal string DefaultMode { get; private set; }
@@ -78,6 +78,7 @@ internal sealed class LayoutProfilesForm : Form
             if (StoreCurrent()) DialogResult = DialogResult.OK;
         };
         _target.SelectedIndex = 0;
+        SettingsTheme.Apply(this);
     }
 
     private void SelectTarget()
@@ -156,13 +157,13 @@ internal sealed class LayoutProfilesForm : Form
     {
         var bounds = new Rect(1, 1, _zonePreview.Width - 2, _zonePreview.Height - 2);
         var zones = PeekDows.Core.Services.LayoutEngine.CalculateCustomZones(bounds, ReadZones());
-        using var border = new Pen(Color.SteelBlue);
+        using var border = new Pen(SystemInformation.HighContrast ? SystemColors.WindowText : Color.CornflowerBlue);
         for (int index = 0; index < zones.Count; index++)
         {
             var zone = zones[index];
             args.Graphics.DrawRectangle(border, zone.Left, zone.Top, zone.Width - 1, zone.Height - 1);
             TextRenderer.DrawText(args.Graphics, $"Zone {index + 1}", Font,
-                new Rectangle(zone.Left, zone.Top, zone.Width, zone.Height), Color.MidnightBlue,
+                new Rectangle(zone.Left, zone.Top, zone.Width, zone.Height), ForeColor,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
     }

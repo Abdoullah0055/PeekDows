@@ -137,6 +137,7 @@ public partial class PeekDowsAppContext
         dialog.Controls.Add(cancel);
         dialog.AcceptButton = next;
         dialog.CancelButton = cancel;
+        SettingsTheme.Apply(dialog);
         return dialog.ShowDialog() == DialogResult.OK && list.SelectedIndex >= 0
             ? choices.ElementAtOrDefault(list.SelectedIndex) : null;
     }
@@ -198,6 +199,7 @@ public partial class PeekDowsAppContext
             confirmation.Controls.Add(actions);
             confirmation.AcceptButton = cancel;
             confirmation.CancelButton = cancel;
+            SettingsTheme.Apply(confirmation);
             if (confirmation.ShowDialog() != DialogResult.OK) return;
             if (LayoutPreferencesFile.Capture(_settings).ToJson() != old.ToJson())
                 throw new InvalidOperationException("Settings changed while the import was open. Review the file again.");
@@ -275,6 +277,13 @@ public partial class PeekDowsAppContext
 
     private static bool IsCustomSlot(string slot) => slot.StartsWith("Custom", StringComparison.Ordinal);
 
+    // Verification runs before the desktop cache expires. A delayed fallback must
+    // not resize a window that has since moved to another desktop or is being dragged.
+    internal static bool CanRetryCustomPlacement(IntPtr hwnd, IVirtualDesktopService desktops,
+        Animation.WindowAnimationService animations) =>
+        !animations.IsAnimating(hwnd) && !animations.IsPointerDownOnWindow(hwnd)
+        && desktops.IsWindowOnCurrentVirtualDesktopNow(hwnd);
+
     private void ApplyCustomZoneFallbacks(IReadOnlyList<ManagedWindow> windows,
         IReadOnlyList<PlacementDeviation> deviations, IReadOnlyDictionary<IntPtr, MonitorInfo> monitors)
     {
@@ -287,8 +296,7 @@ public partial class PeekDowsAppContext
             var (hwnd, expected, _) = deviation;
             if (!monitors.TryGetValue(hwnd, out var monitor) || monitor.IsFallback ||
                 !windowsByHandle.TryGetValue(hwnd, out var window) ||
-                !NativeMethods.IsWindowVisible(hwnd) || NativeMethods.IsIconic(hwnd) || NativeMethods.IsZoomed(hwnd) ||
-                !_virtualDesktopService.IsWindowOnCurrentVirtualDesktop(hwnd))
+                !IsDirectionalFocusWindowAvailable(hwnd) || NativeMethods.IsZoomed(hwnd))
                 continue;
             var liveMonitor = _monitorService.GetMonitorForWindow(hwnd);
             if (liveMonitor.IsFallback || liveMonitor.Handle != monitor.Handle || liveMonitor.DeviceName != monitor.DeviceName ||
@@ -301,7 +309,8 @@ public partial class PeekDowsAppContext
             if (Math.Abs(actual.Left - expected.Left) > tolerance || Math.Abs(actual.Top - expected.Top) > tolerance ||
                 (actual.Width <= expected.Width + tolerance && actual.Height <= expected.Height + tolerance))
                 continue;
-            if (!WindowClassifier.CanArrangeNativeWindow(hwnd))
+            if (!WindowClassifier.CanArrangeNativeWindow(hwnd) ||
+                !CanRetryCustomPlacement(hwnd, _virtualDesktopService, _animationService))
                 continue;
             var area = monitor.WorkArea;
             var flags = NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_ASYNCWINDOWPOS;

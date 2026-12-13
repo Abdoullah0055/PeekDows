@@ -41,6 +41,8 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
     private readonly WindowActivationService _windowActivationService;
     private readonly UnstableWindowTracker _unstableWindowTracker;
     private readonly WindowAnimationService _animationService;
+    private Dictionary<IntPtr, MonitorInfo>? _pendingCustomMonitors;
+    private System.Windows.Forms.Timer? _verificationTimer;
     private readonly LoneWindowMaximizePolicy _loneWindowMaximizePolicy;
     private readonly ArrangeHistoryService _historyService;
     private readonly PeekDows.App.Sound.ArrangeSoundService _soundService;
@@ -48,7 +50,10 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
     private DateTime? _soundEnabledUntil;
     private int _arrangeInProgress;
     private int _placementGeneration;
-    private bool _isPreviewOpen;
+    private bool _exiting;
+    private readonly HashSet<IntPtr> _grabbedDuringProbe = new();
+    private bool _arrangeAgain;
+    private int? _probingGeneration;
 
     private AppSettings _settings;
 
@@ -115,6 +120,11 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
         // consult it so a window that hung/blocked once is skipped everywhere until it settles.
         _unstableWindowTracker = new UnstableWindowTracker(_logger);
         _animationService = new WindowAnimationService(new Win32AnimationApi(), _unstableWindowTracker, _logger);
+        _animationService.Grabbed += hwnd =>
+        {
+            _pendingCustomMonitors?.Remove(hwnd);
+            if (_probingGeneration is not null) _grabbedDuringProbe.Add(hwnd);
+        };
         _placementService = new WindowPlacementService(
             _logger, _unstableWindowTracker, _animationService, () => _settings.AnimateWindowTransitions);
 
@@ -145,7 +155,7 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
         SyncStartWithWindows();
 
         _autoArrangeService = new AutoArrangeService(
-            _discoveryService, _classifier, this, _logger, () => _isPreviewOpen);
+            _discoveryService, _classifier, this, _logger, () => _arrangeInProgress != 0);
 
         if (_settings.AutoArrange)
         {
@@ -205,11 +215,17 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
 
         if (_settings.ArrangeOnStartup)
         {
-            _logger.Info("ArrangeOnStartup=true, triggering initial arrange");
-            ArrangeNow();
+            // Wait for the WinForms synchronization context before probing asynchronously.
+            Application.Idle += ArrangeOnFirstIdle;
         }
 
         _logger.Info("PeekDows ready");
+    }
+
+    private void ArrangeOnFirstIdle(object? sender, EventArgs e)
+    {
+        Application.Idle -= ArrangeOnFirstIdle;
+        if (!_exiting) ArrangeNow();
     }
 
     public void ArrangeNow()
@@ -746,6 +762,7 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
 
     public void Exit()
     {
+        _exiting = true;
         _logger.Info("PeekDows exiting");
         try { _animationService.SnapAllToTarget(); } catch { }
             HideFocusHints();
@@ -771,6 +788,7 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
             if (!System.IO.File.Exists(_logger.LogFilePath))
             {
                 _logger.Info("Log file created on demand");
+                _logger.Flush();
             }
 
             Process.Start(new ProcessStartInfo
@@ -829,7 +847,6 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
         {
             _hintAnchor = anchor;
             _hintAnchorMonitor = monitor;
-            EnsureHintForms();
             // First paint: arrows for populated slots (no active slot yet).
             OnFocusHintGestureUpdated(null, _settings.DirectionalFocusThresholdPx, 0);
             _kbWatchService.OnGestureStarted();
@@ -844,9 +861,10 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
     {
         try
         {
-            if (!_settings.DirectionalFocusEnabled)
+            if (!_settings.DirectionalFocusEnabled ||
+                string.Equals(_settings.FocusHintMode?.Trim(), "Off", StringComparison.OrdinalIgnoreCase))
             {
-                HideFocusHints();
+                if (_hintOverlay?.Visible == true) HideFocusHints();
                 return;
             }
             EnsureHintForms();
@@ -873,12 +891,9 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
                 }
             }
 
-            bool hasTarget = slot != null && available.Any(a => a.Slot == slot.Value);
-            var vm = FocusHintState.Resolve(_settings.FocusHintMode, slot, hasTarget);
-
             // Arrows-only overlay: show solely populated slots, no background, no text.
             // Nothing populated → hide (nothing to point at).
-            if (vm.ShowOverlay && _hintOverlay != null && populated.Count > 0)
+            if (_hintOverlay != null && populated.Count > 0)
             {
                 _hintOverlay.ShowAt(_hintAnchor, populated, slot);
             }
@@ -904,6 +919,7 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
             _logger.Warn($"Focus hint gesture-end trace failed: {ex.Message}");
         }
         HideFocusHints();
+        _iconService.EndGesture();
     }
 
     private void EnsureHintForms()
@@ -979,7 +995,7 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
             : default;
     }
 
-    private void ExecuteArrange(bool preview = false)
+    private async void ExecuteArrange(bool preview = false)
     {
         // Reentrancy guard: ArrangeNow can be triggered by the hotkey, the tray menu and
         // AutoArrange while an earlier arrange is still running (an arrange can block for
@@ -987,23 +1003,31 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
         // them on the UI thread.
         if (System.Threading.Interlocked.CompareExchange(ref _arrangeInProgress, 1, 0) != 0)
         {
+            // Changing the layout during a probe invalidates its plan. Coalesce any
+            // resulting requests to one fresh arrange with the latest settings.
+            if (!preview && _probingGeneration is int active && active != _placementGeneration)
+                _arrangeAgain = true;
             _logger.Info("ArrangeNow ignored: arrangement already in progress");
             return;
         }
 
         try
         {
-            _isPreviewOpen = preview;
-            ExecuteArrangeCore(preview);
+            await ExecuteArrangeCore(preview);
         }
         finally
         {
-            _isPreviewOpen = false;
+            _probingGeneration = null;
             _arrangeInProgress = 0;
+            if (_arrangeAgain && !_exiting)
+            {
+                _arrangeAgain = false;
+                ArrangeNow();
+            }
         }
     }
 
-    private void ExecuteArrangeCore(bool preview)
+    private async Task ExecuteArrangeCore(bool preview)
     {
         try
         {
@@ -1031,6 +1055,7 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
 
             if (eligibleWindows.Count == 0 && !preview)
             {
+                policy.PruneMaximizedSet([]);
                 _logger.Info("No eligible windows found");
                 return;
             }
@@ -1045,8 +1070,7 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
                 _logger.Info(sb.ToString().TrimEnd());
             }
 
-            // P-B3 fix: cache MonitorInfo per hwnd for this arrange — avoids 2× GetMonitorForWindow
-            // per window (IsNearFullscreen check + NotifyUserRestored + foreground lookup all share it).
+            // Share monitor lookups between restore tracking, preview and zone checks.
             var monitorCache = new Dictionary<IntPtr, MonitorInfo>(eligibleWindows.Count);
             MonitorInfo GetCachedMonitor(IntPtr hwnd)
             {
@@ -1060,12 +1084,7 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
 
             // LoneWindowMaximizePolicy bookkeeping: prune hwnds that no longer exist, then
             // detect a user restoring a window PeekDows had maximized (respect-user rule).
-            // B3 fix: prune against ALL known hwnds (not just eligible) so a PeekDows-
-            // maximized window that became ineligible (cloaked/empty title) doesn't stay
-            // tracked forever. Also pass handle-aware restore when possible.
-            var allKnownHwnds = discovery.GetKnownWindows().Select(w => w.Hwnd).ToList();
-            var pruneSet = allKnownHwnds.Count > 0 ? allKnownHwnds : eligibleWindows.Select(w => w.Hwnd).ToList();
-            policy.PruneMaximizedSet(pruneSet);
+            policy.PruneMaximizedSet(eligibleWindows.Select(window => window.Hwnd).ToArray());
             foreach (var w in eligibleWindows)
             {
                 if (policy.WasMaximizedByPeekDows(w.Hwnd) && !w.IsMaximized)
@@ -1076,23 +1095,8 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
                 }
             }
 
-            var foregroundWindow = eligibleWindows.FirstOrDefault(w => w.IsForeground);
-            Rect primaryWorkArea;
-
-            if (foregroundWindow != null)
-            {
-                _logger.Info($"Foreground eligible window found: hwnd={foregroundWindow.Hwnd}");
-                var monitorInfo = GetCachedMonitor(foregroundWindow.Hwnd);
-                primaryWorkArea = _monitorService.GetWorkArea(monitorInfo);
-            }
-            else
-            {
-                _logger.Info("No foreground eligible window; using primary monitor");
-                var primaryMonitor = _monitorService.GetPrimaryMonitor();
-                primaryWorkArea = _monitorService.GetWorkArea(primaryMonitor);
-            }
-
-            _logger.Info($"Primary WorkArea: left={primaryWorkArea.Left}, top={primaryWorkArea.Top}, width={primaryWorkArea.Width}, height={primaryWorkArea.Height}");
+            // Monitor selection happens in the layout service. Avoid resolving
+            // every monitor once more just to describe the windows in the log.
             _logger.Info($"Arrange eligibility: allowRepositionMaximized={_settings.AllowRepositionMaximizedWindows}");
 
             // Eligibility decision is based on the genuine Windows maximized state, NOT on the
@@ -1119,14 +1123,6 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
                     {
                         _logger.Info($"Maximized window will be restored and arranged: hwnd={w.Hwnd}, process={w.ProcessName}, allowRepositionMaximized={_settings.AllowRepositionMaximizedWindows}");
                     }
-                    else if (IsNearFullscreenWorkArea(w.CurrentRect, _monitorService.GetWorkArea(GetCachedMonitor(w.Hwnd))))
-                    {
-                        _logger.Info($"Near-fullscreen non-maximized window will be arranged: hwnd={w.Hwnd}, process={w.ProcessName}, rect={w.CurrentRect}");
-                    }
-                    else
-                    {
-                        _logger.Info($"Window arrange eligibility: hwnd={w.Hwnd}, process={w.ProcessName}, isMaximized=false, allowRepositionMaximized={_settings.AllowRepositionMaximizedWindows}, decision=arrange");
-                    }
                     arrangeable.Add(w);
                 }
             }
@@ -1136,7 +1132,7 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
 
             var ratio = LayoutEngine.GetPresetRatio(_settings.WindowSizePreset);
             _logger.Info($"{_settings.LayoutMode} layout selected per monitor: {ratio:P0} overlap ratio");
-            var placements = layout.CalculatePlacementsByMonitor(arrangeable, _settings).ToList();
+            var placements = layout.CalculatePlacementsByMonitor(arrangeable, _settings);
             _logger.Info($"Placement count={placements.Count}");
 
             if (preview)
@@ -1187,12 +1183,38 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
                 effectivePlacements = placements;
             }
 
+            _verificationTimer?.Dispose();
+            _verificationTimer = null;
             var generation = ++_placementGeneration;
             var customMonitors = effectivePlacements.Where(p => IsCustomSlot(p.SlotId))
                 .ToDictionary(p => p.Hwnd, p => GetCachedMonitor(p.Hwnd));
+            _pendingCustomMonitors = customMonitors;
             var targets = effectivePlacements.Select(p => p.Hwnd).ToHashSet();
-            var snapshot = _historyService.Capture(arrangeable.Where(w => targets.Contains(w.Hwnd)));
-            var result = _placementService.ApplyPlacements(effectivePlacements);
+            var candidates = arrangeable.Where(w => targets.Contains(w.Hwnd)).ToDictionary(w => w.Hwnd);
+            var snapshot = _historyService.Capture(candidates.Values);
+            var moving = targets.Where(_animationService.IsAnimating).ToHashSet();
+            bool StillCurrent(IntPtr hwnd)
+            {
+                var before = candidates[hwnd];
+                if (_grabbedDuringProbe.Contains(hwnd) ||
+                    NativeMethods.GetWindowThreadProcessId(hwnd, out uint pid) == 0 ||
+                    pid != (uint)before.ProcessId || !IsDirectionalFocusWindowAvailable(hwnd) ||
+                    !_virtualDesktopService.IsWindowOnCurrentVirtualDesktopNow(hwnd)) return false;
+
+                // An earlier animation can advance while another app is unresponsive.
+                // Otherwise a changed rectangle or maximize state belongs to the user.
+                if (moving.Contains(hwnd)) return true;
+                return before.IsMaximized == NativeMethods.IsZoomed(hwnd)
+                    && NativeMethods.GetWindowRect(hwnd, out var r)
+                    && before.CurrentRect == new Rect(r.left, r.top, r.right - r.left, r.bottom - r.top);
+            }
+
+            _grabbedDuringProbe.Clear();
+            _probingGeneration = generation;
+            var result = await _placementService.ApplyPlacementsAsync(effectivePlacements,
+                () => !_exiting && generation == _placementGeneration && !IsPaused && _settings.Enabled, StillCurrent);
+            _probingGeneration = null;
+            if (result is null) return;
             _historyService.Commit(snapshot, result.ChangedHwnds);
 
             var acceptedHwnds = result.SucceededHwnds.ToHashSet();
@@ -1245,36 +1267,24 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
                 _logger.Info($"Arrange completed successfully: {result.SucceededCount} window(s) placed");
             }
 
-            // Post-arrange verification: re-read actual rects and name any window
-            // that is not where it was told to go (app clamped its min size, ...).
-            // Compared against the COMPENSATED targets (what was actually requested).
-            // Maximized-origin windows are skipped (async restore still settling).
-            // With animation on, tweens settle ~150ms after apply: verify once
-            // settled instead of measuring mid-flight positions.
-            if (_settings.AnimateWindowTransitions || effectivePlacements.Any(p => IsCustomSlot(p.SlotId)))
+            // Both animated and instant moves post asynchronous Win32 requests.
+            // Keep a single verification pending and ignore rejected/unchanged targets.
+            var verifyTargets = effectivePlacements.Where(p => acceptedHwnds.Contains(p.Hwnd) &&
+                (changedHwnds.Contains(p.Hwnd) || _animationService.IsAnimating(p.Hwnd))).ToArray();
+            if (verifyTargets.Length > 0)
             {
-                var verifyTargets = effectivePlacements.Where(p => !IsCustomSlot(p.SlotId) ||
-                    acceptedHwnds.Contains(p.Hwnd)).ToArray();
-                var verifyArrangeable = arrangeable;
-                System.Windows.Forms.Timer? verifyTimer = null;
-                verifyTimer = new System.Windows.Forms.Timer { Interval = 400 };
-                verifyTimer.Tick += (s, e) =>
+                var timer = new System.Windows.Forms.Timer { Interval = 400 };
+                _verificationTimer = timer;
+                timer.Tick += (_, _) =>
                 {
-                    try
-                    {
-                        verifyTimer?.Stop();
-                        verifyTimer?.Dispose();
-                    }
-                    catch { }
-                    if (generation != _placementGeneration || IsPaused || !_settings.Enabled)
-                        return;
-                    RunPlacementVerification(verifyTargets, verifyArrangeable, customMonitors);
+                    timer.Dispose();
+                    if (_verificationTimer != timer) return;
+                    _verificationTimer = null;
+                    _pendingCustomMonitors = null;
+                    if (generation != _placementGeneration || IsPaused || !_settings.Enabled) return;
+                    RunPlacementVerification(verifyTargets, arrangeable, customMonitors);
                 };
-                verifyTimer.Start();
-            }
-            else
-            {
-                RunPlacementVerification(effectivePlacements, arrangeable, customMonitors);
+                timer.Start();
             }
 
             if (result.SucceededHwnds.Count > 0 && _settings.ArrangeSoundEnabled)
@@ -1287,19 +1297,6 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
         {
             _logger.Error("ExecuteArrange failed", ex);
         }
-    }
-
-    /// <summary>
-    /// Returns true when a non-maximized window's rect covers the whole work area. Used only to
-    /// emit an informational log explaining that such a window is still being arranged (the
-    /// historic bug was to skip it). It never drives the skip decision.
-    /// </summary>
-    private static bool IsNearFullscreenWorkArea(Core.Models.Rect windowRect, Core.Models.Rect workArea)
-    {
-        return windowRect.Left <= workArea.Left
-            && windowRect.Top <= workArea.Top
-            && windowRect.Right >= workArea.Right
-            && windowRect.Bottom >= workArea.Bottom;
     }
 
     /// <summary>
@@ -1337,8 +1334,7 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
 
     /// <summary>
     /// Compares requested targets with live rects and logs deviations.
-    /// Called synchronously (no animation) or ~400ms after apply (animated,
-    /// tweens settled). Never throws.
+    /// Called after the asynchronous placements have had time to settle.
     /// </summary>
     private void RunPlacementVerification(
         System.Collections.Generic.IReadOnlyList<WindowPlacement> targets,
@@ -1379,6 +1375,8 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
     {
         if (disposing)
         {
+            _exiting = true;
+            Application.Idle -= ArrangeOnFirstIdle;
             try { _animationService.SnapAllToTarget(); } catch { }
             try
             {
@@ -1400,7 +1398,10 @@ public partial class PeekDowsAppContext : ApplicationContext, IPeekDowsControlle
             _directionalFocusService.Dispose();
             _animationService.Dispose();
             _hotkeyService.Dispose();
+            _verificationTimer?.Dispose();
+            _verificationTimer = null;
             _trayController.Dispose();
+            _logger.Dispose();
         }
         base.Dispose(disposing);
     }

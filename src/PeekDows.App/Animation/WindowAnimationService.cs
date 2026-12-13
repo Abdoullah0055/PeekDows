@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using PeekDows.Core.Models;
 using PeekDows.Core.Services;
 using PeekDows.Core.Win32;
@@ -13,6 +14,7 @@ public interface IWindowAnimationApi
 {
     bool IsWindow(IntPtr hwnd);
     bool CanArrangeWindow(IntPtr hwnd) => IsWindow(hwnd);
+    uint GetOwnerId(IntPtr hwnd);
     bool IsZoomed(IntPtr hwnd);
 
     /// <summary>
@@ -50,12 +52,18 @@ public sealed class Win32AnimationApi : IWindowAnimationApi
 {
     public bool IsWindow(IntPtr hwnd) => NativeMethods.IsWindow(hwnd);
     public bool CanArrangeWindow(IntPtr hwnd) => WindowClassifier.CanArrangeNativeWindow(hwnd);
+    public uint GetOwnerId(IntPtr hwnd)
+    {
+        if (!NativeMethods.IsWindowVisible(hwnd) || NativeMethods.IsIconic(hwnd)) return 0;
+        NativeMethods.GetWindowThreadProcessId(hwnd, out uint pid);
+        return pid;
+    }
     public bool IsZoomed(IntPtr hwnd) => NativeMethods.IsZoomed(hwnd);
 
     public bool SetWindowPos(IntPtr hwnd, Rect rect, bool bringToFront = false)
     {
         var insertAfter = bringToFront ? NativeMethods.HWND_TOP : NativeMethods.HWND_NOTOPMOST;
-        uint flags = (uint)(NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW | NativeMethods.SWP_ASYNCWINDOWPOS);
+        uint flags = (uint)(NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_ASYNCWINDOWPOS);
         if (!bringToFront) flags |= (uint)NativeMethods.SWP_NOZORDER;
         return NativeMethods.SetWindowPos(hwnd, insertAfter, rect.Left, rect.Top, rect.Width, rect.Height, flags);
     }
@@ -114,12 +122,15 @@ public sealed class Win32AnimationApi : IWindowAnimationApi
 /// </summary>
 public sealed class WindowAnimationService : IWindowAnimator, IDisposable
 {
-    internal const int TickIntervalMs = 16;
+    // A 16ms request can slip to two ~15.6ms Windows timer periods.
+    internal const int TickIntervalMs = 15;
     internal const int DurationMs = 150;
+    private const int ShortDurationMs = 48;
+    private const int PendingFrameRetryMs = 64;
     internal const int UserGrabDeviationPx = 6;
 
     /// <summary>
-    /// Grace period right after Begin during which deviation does NOT cancel the tween:
+    /// Grace period after a restore during which deviation does NOT cancel the tween:
     /// an async SW_RESTORE lands a few ms after the request and temporarily moves the
     /// window in ways that look like a grab but are not.
     /// </summary>
@@ -129,11 +140,15 @@ public sealed class WindowAnimationService : IWindowAnimator, IDisposable
 
     private sealed class Tween
     {
+        public uint OwnerId;
         public Rect From;
         public Rect To;
         public PlacementKind Kind;
         public bool BringToFront;
-        public DateTime StartedAt;
+        public long StartedAt;
+        public int Duration;
+        public double LastWriteMs;
+        public Rect LastObserved;
 
         /// <summary>
         /// The rect we last commanded via SetWindowPos. Grab detection compares the real
@@ -146,21 +161,25 @@ public sealed class WindowAnimationService : IWindowAnimator, IDisposable
 
     private readonly Dictionary<IntPtr, Tween> _tweens = new();
     private readonly IWindowAnimationApi _api;
-    private readonly Func<DateTime> _nowProvider;
+    private readonly Func<long> _elapsedTicks;
+    internal event Action<IntPtr>? Grabbed;
     private readonly UnstableWindowTracker? _tracker;
     private readonly FileLogger? _logger;
     private readonly System.Windows.Forms.Timer _timer;
     private bool _disposed;
 
     public WindowAnimationService(IWindowAnimationApi api, UnstableWindowTracker? tracker = null, FileLogger? logger = null)
-        : this(api, () => DateTime.UtcNow, tracker, logger)
+        : this(api, null, tracker, logger)
     {
     }
 
-    internal WindowAnimationService(IWindowAnimationApi api, Func<DateTime> nowProvider, UnstableWindowTracker? tracker = null, FileLogger? logger = null)
+    internal WindowAnimationService(IWindowAnimationApi api, Func<DateTime>? nowProvider, UnstableWindowTracker? tracker = null, FileLogger? logger = null)
     {
         _api = api;
-        _nowProvider = nowProvider;
+        long origin = Stopwatch.GetTimestamp();
+        _elapsedTicks = nowProvider is null
+            ? () => Stopwatch.GetElapsedTime(origin).Ticks
+            : () => nowProvider().Ticks;
         _tracker = tracker;
         _logger = logger;
         _timer = new System.Windows.Forms.Timer { Interval = TickIntervalMs };
@@ -174,11 +193,22 @@ public sealed class WindowAnimationService : IWindowAnimator, IDisposable
             return AnimationStartResult.Declined;
         }
 
+        uint owner = _api.GetOwnerId(hwnd);
+        if (owner == 0)
+        {
+            Cancel(hwnd);
+            return AnimationStartResult.Declined;
+        }
+
         if (kind == PlacementKind.Maximize && _api.IsZoomed(hwnd))
         {
             Cancel(hwnd);
             return AnimationStartResult.NoChange;
         }
+
+        if (_tweens.TryGetValue(hwnd, out var running) && running.OwnerId == owner && running.To == targetRect
+            && running.Kind == kind && running.BringToFront == bringToFront)
+            return AnimationStartResult.NoChange;
 
         Rect from;
         if (kind == PlacementKind.RestoreAndReposition)
@@ -192,13 +222,26 @@ public sealed class WindowAnimationService : IWindowAnimator, IDisposable
             return AnimationStartResult.Declined;
         }
 
-        if (MaxComponentDeviation(from, targetRect) <= 1)
+        var distance = MaxComponentDeviation(from, targetRect);
+        if (distance <= 1)
         {
             Cancel(hwnd);
-            return kind == PlacementKind.Maximize ? AnimationStartResult.Declined : AnimationStartResult.NoChange;
+            // Tiny deltas and z-order changes still require an instant placement.
+            // A restore starts from a synthetic work area, not the restored bounds.
+            if (kind == PlacementKind.Maximize || bringToFront || from != targetRect ||
+                (kind == PlacementKind.RestoreAndReposition &&
+                    (_api.IsZoomed(hwnd) || !_api.TryGetRect(hwnd, out var live) || live != targetRect)))
+                return AnimationStartResult.Declined;
+            return AnimationStartResult.NoChange;
         }
 
-        _tweens[hwnd] = new Tween { From = from, To = targetRect, Kind = kind, BringToFront = bringToFront, StartedAt = _nowProvider(), LastWritten = from };
+        _tweens[hwnd] = new Tween
+        {
+            OwnerId = owner, From = from, To = targetRect, Kind = kind, BringToFront = bringToFront,
+            StartedAt = _elapsedTicks(), LastWritten = from, LastObserved = from,
+            Duration = kind == PlacementKind.Reposition && distance <= UserGrabDeviationPx
+                ? ShortDurationMs : DurationMs
+        };
         if (!_timer.Enabled)
         {
             _timer.Start();
@@ -210,6 +253,9 @@ public sealed class WindowAnimationService : IWindowAnimator, IDisposable
 
     public bool IsAnimating(IntPtr hwnd) => _tweens.ContainsKey(hwnd);
 
+    internal bool IsPointerDownOnWindow(IntPtr hwnd) => _api.AreMouseButtonsPressed()
+        && IsAncestorOrSelf(_api.WindowFromPoint(_api.GetCursorPosition()), hwnd);
+
     public void Cancel(IntPtr hwnd)
     {
         if (_tweens.Remove(hwnd) && _tweens.Count == 0)
@@ -220,119 +266,87 @@ public sealed class WindowAnimationService : IWindowAnimator, IDisposable
     {
         if (_tweens.Count == 0) return;
 
-        foreach (var (hwnd, tween) in _tweens)
-        {
-            if (!_api.CanArrangeWindow(hwnd)) continue;
-
-            if (tween.Kind == PlacementKind.Maximize)
-            {
-                _api.Maximize(hwnd);
-            }
-            else
-            {
-                _api.SetWindowPos(hwnd, tween.To, tween.BringToFront);
-            }
-        }
-
-        _tweens.Clear();
-        _timer.Stop();
-        _logger?.Info("Animation: all tweens snapped to target (pause/supersede)");
+        // Pausing or switching off transitions must yield to the same grabs as a normal tick.
+        AdvanceFrames(finishNow: true);
+        _logger?.Info("Animation: remaining transitions settled (pause/supersede)");
     }
 
-    internal void Tick()
-    {
-        var now = _nowProvider();
-        var finished = new List<IntPtr>();
+    internal void Tick() => AdvanceFrames(finishNow: false);
 
+    private void AdvanceFrames(bool finishNow)
+    {
+        var now = _elapsedTicks();
+        bool? buttonsPressed = null;
+        IntPtr? underCursor = null;
+
+        // Dictionary.Remove is safe during enumeration on .NET 10.
         foreach (var (hwnd, tween) in _tweens)
         {
-            if (!_api.CanArrangeWindow(hwnd))
+            if (_api.GetOwnerId(hwnd) != tween.OwnerId || !_api.CanArrangeWindow(hwnd))
             {
-                finished.Add(hwnd);
+                _tweens.Remove(hwnd);
                 continue;
             }
 
-            double t = (now - tween.StartedAt).TotalMilliseconds / DurationMs;
-            if (t >= 1.0)
-            {
-                FinishTween(hwnd, tween);
-                finished.Add(hwnd);
-                continue;
-            }
+            double elapsedMs = Math.Max(0, now - tween.StartedAt) / (double)TimeSpan.TicksPerMillisecond;
+            bool final = finishNow || elapsedMs >= tween.Duration;
+            var expected = final ? tween.To : LerpRect(tween.From, tween.To, EaseOutCubic(elapsedMs / tween.Duration));
 
-            bool inGrace = (now - tween.StartedAt).TotalMilliseconds < GrabDetectionGraceMs;
-            var expected = LerpRect(tween.From, tween.To, EaseOutCubic(t));
-
-            // Grab detection needs BOTH signals: the window off its commanded path AND a
-            // mouse button held. Async SetWindowPos lag alone mimics the first condition
-            // (posted moves sit in the target's queue for several frames) — without a held
-            // button it is never a grab.
-            // B1 fix: DWM invisible border + global drag false positive.
-            // We require (a) a real deviation beyond threshold, (b) a mouse button held,
-            // AND (c) the cursor actually over the animated window. Without (c), dragging
-            // another window cancels ALL tweens (the old bug). We also tolerate async
-            // SetWindowPos lag: the window may lag one frame behind LastWritten — so we
-            // compare against both LastWritten and the current expected rect, and only
-            // treat it as a grab when BOTH deviate.
-            if (!inGrace && _api.AreMouseButtonsPressed() && _api.TryGetRect(hwnd, out var actual)
-                && MaxComponentDeviation(actual, tween.LastWritten) > UserGrabDeviationPx
-                && MaxComponentDeviation(actual, expected) > UserGrabDeviationPx)
+            // Yield to a real drag, including on delayed final frames. Sample mouse state
+            // once across the batch and share the rect read with the pacing check.
+            bool dragging = elapsedMs >= (tween.Kind == PlacementKind.RestoreAndReposition ? GrabDetectionGraceMs : 0)
+                && (buttonsPressed ??= _api.AreMouseButtonsPressed())
+                && IsAncestorOrSelf(underCursor ??= _api.WindowFromPoint(_api.GetCursorPosition()), hwnd);
+            bool checkPending = !final && tween.LastWritten != tween.From;
+            if ((dragging || checkPending) && _api.TryGetRect(hwnd, out var actual))
             {
-                // Only cancel if cursor is actually over this hwnd (not dragging elsewhere).
-                var cursor = _api.GetCursorPosition();
-                var underCursor = _api.WindowFromPoint(cursor);
-                if (underCursor == hwnd || IsAncestorOrSelf(underCursor, hwnd))
+                if (dragging && MaxComponentDeviation(actual, tween.LastWritten) > UserGrabDeviationPx
+                    && MaxComponentDeviation(actual, expected) > UserGrabDeviationPx)
                 {
+                    _tweens.Remove(hwnd);
+                    Grabbed?.Invoke(hwnd);
                     _logger?.Info($"Animation cancelled (user grab): hwnd={hwnd}");
-                    finished.Add(hwnd);
                     continue;
                 }
+
+                // A slow application can still be processing the previous posted move.
+                // Wait for progress, with a bounded retry for clamped sizes. Never wait
+                // on the final command, even if the target hasn't processed any frames.
+                if (checkPending && actual != tween.LastWritten && actual == tween.LastObserved
+                    && elapsedMs - tween.LastWriteMs < PendingFrameRetryMs)
+                    continue;
+                tween.LastObserved = actual;
             }
 
-            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-            bool ok = _api.SetWindowPos(hwnd, expected, tween.BringToFront);
-            long elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000 / System.Diagnostics.Stopwatch.Frequency;
-            if (elapsedMs >= SlowWin32CallThresholdMs)
+            // Rounding can produce several identical frames. A native maximize still
+            // needs its final command even if the last rect already fills the screen.
+            if (expected == tween.LastWritten && !final) continue;
+            bool landed = expected == tween.To && tween.Kind != PlacementKind.Maximize;
+            if (!WriteFrame(hwnd, tween, expected, final) || final || landed)
+                _tweens.Remove(hwnd);
+            else
             {
-                _logger?.Warn($"Animated SetWindowPos slow ({elapsedMs}ms), marking unstable: hwnd={hwnd}");
-                _tracker?.MarkUnstable(hwnd, now, $"slow-animated-setwindowpos-{elapsedMs}ms");
-                finished.Add(hwnd);
-                continue;
+                tween.LastWritten = expected;
+                tween.LastWriteMs = elapsedMs;
             }
-            if (!ok)
-            {
-                _logger?.Warn($"Animated SetWindowPos failed, cancelling tween: hwnd={hwnd}");
-                _tracker?.MarkUnstable(hwnd, now, "animated-setwindowpos-failed");
-                finished.Add(hwnd);
-                continue;
-            }
-
-            tween.LastWritten = expected;
         }
 
-        foreach (var hwnd in finished)
-        {
-            _tweens.Remove(hwnd);
-        }
-
-        if (_tweens.Count == 0)
-        {
-            _timer.Stop();
-        }
+        if (_tweens.Count == 0) _timer.Stop();
     }
 
-    private void FinishTween(IntPtr hwnd, Tween tween)
+    private bool WriteFrame(IntPtr hwnd, Tween tween, Rect rect, bool final)
     {
-        if (tween.Kind == PlacementKind.Maximize)
-        {
-            _logger?.Info($"Animation final frame: native maximize hwnd={hwnd}");
-            _api.Maximize(hwnd);
-        }
-        else
-        {
-            // Exact final rect — no rounding drift. Preserve BringToFront for focus placement.
-            _api.SetWindowPos(hwnd, tween.To, tween.BringToFront);
-        }
+        bool maximize = final && tween.Kind == PlacementKind.Maximize;
+        var start = Stopwatch.GetTimestamp();
+        bool ok = maximize ? _api.Maximize(hwnd) : _api.SetWindowPos(hwnd, rect, tween.BringToFront);
+        var elapsed = Stopwatch.GetElapsedTime(start);
+        if (ok && elapsed.TotalMilliseconds < SlowWin32CallThresholdMs) return true;
+
+        var operation = maximize ? "maximize" : "setwindowpos";
+        var reason = ok ? $"slow-animated-{operation}-{(long)elapsed.TotalMilliseconds}ms" : $"animated-{operation}-failed";
+        _logger?.Warn($"Animation stopped: hwnd={hwnd}, reason={reason}");
+        _tracker?.MarkUnstable(hwnd, reason: reason);
+        return false;
     }
 
     private void OnTimerTick(object? sender, EventArgs e)
@@ -347,15 +361,20 @@ public sealed class WindowAnimationService : IWindowAnimator, IDisposable
         }
     }
 
-    internal static double EaseOutCubic(double t) => 1.0 - Math.Pow(1.0 - t, 3);
+    internal static double EaseOutCubic(double t)
+    {
+        var remaining = 1.0 - t;
+        return 1.0 - remaining * remaining * remaining;
+    }
 
     internal static Rect LerpRect(Rect from, Rect to, double t)
     {
-        return new Rect(
-            (int)Math.Round(from.Left + (to.Left - from.Left) * t),
-            (int)Math.Round(from.Top + (to.Top - from.Top) * t),
-            (int)Math.Round(from.Width + (to.Width - from.Width) * t),
-            (int)Math.Round(from.Height + (to.Height - from.Height) * t));
+        // Interpolate shared edges identically, even across negative monitor coordinates.
+        static int Edge(int a, int b, double progress) => (int)Math.Round(a + (b - (double)a) * progress);
+        int left = Edge(from.Left, to.Left, t);
+        int top = Edge(from.Top, to.Top, t);
+        return new Rect(left, top, Math.Max(1, Edge(from.Right, to.Right, t) - left),
+            Math.Max(1, Edge(from.Bottom, to.Bottom, t) - top));
     }
 
     internal static int MaxComponentDeviation(Rect a, Rect b)

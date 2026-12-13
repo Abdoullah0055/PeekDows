@@ -1,306 +1,177 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-type="software">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
   <title>PeekDows Settings</title>
+  <link rel="icon" href="images/peekdows.svg">
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <div class="window">
-    <div class="body">
-      <nav class="sidebar">
-        <button class="navitem active" data-page="general">
-          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"/></svg>
-          General
-        </button>
-        <button class="navitem" data-page="layout">
-          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M12 4v14M3 12h18"/></svg>
-          Layout
-        </button>
-        <button class="navitem" data-page="about">
-          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M12 11v5"/></svg>
-          About
-        </button>
-        <div class="navsep"></div>
-        <button class="navitem" data-page="windows">
-          <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M7 21h10"/></svg>
-          Windows
-        </button>
-        <button class="navitem" data-page="hotkeys">
-          <svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M9 14h6"/></svg>
-          Hotkeys
-        </button>
-        <button class="navitem" data-page="ignored">
-          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>
-          Ignored apps
-        </button>
-        <button class="navitem" data-page="beta">Beta</button>
-        <button class="navitem" data-page="guide" lang="fr">Guide de démarrage</button>
-        <div class="foot" role="status"><span class="dot" aria-hidden="true"></span><span id="statusFoot">—</span></div>
+  <a href="#main" class="skip">Skip to settings</a>
+  <div class="window" id="settings">
+    <aside>
+      <div class="brand"><img src="images/peekdows.svg" width="34" height="34" alt="">PeekDows</div>
+      <div class="search"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10M15 15L21 21"/></svg><input type="search" id="find" placeholder="Find a setting" aria-label="Find a setting" autocomplete="off" spellcheck="false"><kbd>Ctrl K</kbd></div>
+      <nav aria-label="Settings">
+        <div class="group">Preferences</div>
+        <button class="navitem active" aria-current="page" data-page="layout"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5Q3 3 5 3H19Q21 3 21 5V19Q21 21 19 21H5Q3 21 3 19ZM11 3V21M11 12H21"/></svg>Window layout</button>
+        <button class="navitem" data-page="general"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6H9M13 6H20M4 18H13M17 18H20M4 12H5M9 12H20M13 6A2 2 0 1 1 9 6A2 2 0 1 1 13 6M9 12A2 2 0 1 1 5 12A2 2 0 1 1 9 12M17 18A2 2 0 1 1 13 18A2 2 0 1 1 17 18"/></svg>General</button>
+        <button class="navitem" data-page="focus"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9V5Q3 3 5 3H9M15 3H19Q21 3 21 5V9M21 15V19Q21 21 19 21H15M9 21H5Q3 21 3 19V15M9 9L13 19L14 14L19 13Z"/></svg>Focus gesture</button>
+        <button class="navitem" data-page="hotkeys"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 7Q2 5 4 5H20Q22 5 22 7V17Q22 19 20 19H4Q2 19 2 17ZM6 9h.2M10 9h.2M14 9h.2M18 9h.2M6 12h.2M10 12h.2M14 12h.2M18 12h.2M9 15h6"/></svg>Hotkeys</button>
+        <button class="navitem" data-page="sound"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10v4M7.5 6v12M12 3v18M16.5 7v10M21 10v4"/></svg>Sounds</button>
+        <div class="group">App rules</div>
+        <button class="navitem" data-page="windows"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 12V5Q8 3 10 3H19Q21 3 21 5V13Q21 15 19 15H16M3 11Q3 9 5 9H14Q16 9 16 11V19Q16 21 14 21H5Q3 21 3 19Z"/></svg>Open windows</button>
+        <button class="navitem" data-page="ignored"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12M6 6L18 18"/></svg>Ignored apps</button>
+        <div class="group">Help</div>
+        <button class="navitem" data-page="guide"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5V19Q7 17 12 20Q17 17 22 19V5Q17 3 12 6V20"/></svg>Guide en français</button>
+        <button class="navitem" data-page="about"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12M12 11v5M12 8h.01"/></svg>About & logs</button>
+        <p class="empty" id="noMatch" role="status" hidden>No settings found.</p>
       </nav>
-
-      <main class="content">
-        <!-- GENERAL -->
-        <section class="page active" id="page-general">
-          <h2>General</h2>
-          <p class="sub">Core behavior of PeekDows. Changes apply when you press Save.</p>
-          <div class="card" lang="fr">
-            <div class="row">
-              <div class="txt"><div class="t">Guide de démarrage</div></div>
-              <button class="btn" id="openGuide">Ouvrir le guide</button>
-            </div>
+      <div class="foot inactive" role="status"><span class="dot"></span><span id="statusFoot">Connecting…</span></div>
+    </aside>
+    <div class="workspace">
+      <div class="banner" role="status" id="externalBanner" hidden>Settings changed elsewhere. Discard to reload them, or save your edits.</div>
+      <main class="content" id="main" tabindex="-1">
+        <section class="page active" id="page-layout" data-enter>
+          <header><div><h1 tabindex="-1">Window layout</h1><p>Choose how windows share each display.</p></div><button class="btn" id="previewArrange"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12Q12 -3 22 12Q12 27 2 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12"/></svg>Preview on desktop</button></header>
+          <h2>Layout mode</h2>
+          <div id="layoutmode" role="group" aria-label="Layout mode">
+            <button class="seg choice sel" data-layoutmode="Grid" aria-pressed="true">
+              <span class="mini Grid" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="choice-name">Grid<span class="radio"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12L10 17L19 7"/></svg></span></span>
+            </button>
+            <button class="seg choice" data-layoutmode="Halves" aria-pressed="false">
+              <span class="mini Halves" aria-hidden="true"><i></i><i></i></span>
+              <span class="choice-name">Halves<span class="radio"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12L10 17L19 7"/></svg></span></span>
+            </button>
+            <button class="seg choice" data-layoutmode="Thirds" aria-pressed="false">
+              <span class="mini Thirds" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="choice-name">Thirds<span class="radio"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12L10 17L19 7"/></svg></span></span>
+            </button>
+            <button class="seg choice" data-layoutmode="Custom" aria-pressed="false">
+              <span class="mini Custom" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="choice-name">Custom<span class="radio"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12L10 17L19 7"/></svg></span></span>
+            </button>
           </div>
-          <div class="card">
-            <div class="row">
-              <div class="txt"><div class="t" id="enabled-name">Enable PeekDows</div><div class="d" id="enabled-description">Master switch. When off, nothing is ever moved.</div></div>
-              <label class="switch"><input type="checkbox" data-key="enabled" aria-labelledby="enabled-name" aria-describedby="enabled-description"><span class="track"></span><span class="thumb"></span></label>
+          <div class="studio">
+            <div class="screen" id="monitor" role="group" aria-label="Four overlapping windows">
+              <div class="workarea">
+                <button class="slot notes" id="slotB" aria-label="Show notes"><i></i><b></b></button>
+                <button class="slot files" id="slotC" aria-label="Show files"><i></i><b></b></button>
+                <button class="slot writing" id="slotD" aria-label="Show document"><i></i><b></b></button>
+                <button class="slot viewer" id="slotA" aria-label="Show photo"><i></i><b></b></button>
+              </div>
+              <div class="taskbar"><i></i><i></i><i></i><i></i><i></i></div>
             </div>
-            <div class="row">
-              <div class="txt"><div class="t" id="autoArrange-name">Auto arrange</div><div class="d" id="autoArrange-description">Continuously monitor windows and arrange them as they open or close.</div></div>
-              <label class="switch"><input type="checkbox" data-key="autoArrange" aria-labelledby="autoArrange-name" aria-describedby="autoArrange-description"><span class="track"></span><span class="thumb"></span></label>
-            </div>
-            <div class="row">
-              <div class="txt"><div class="t" id="animate-name">Animate window transitions</div><div class="d" id="animate-description">150 ms ease-out tween when windows move into their slots.</div></div>
-              <label class="switch"><input type="checkbox" data-key="animate" aria-labelledby="animate-name" aria-describedby="animate-description"><span class="track"></span><span class="thumb"></span></label>
-            </div>
-            <div class="row">
-              <div class="txt"><div class="t" id="startWithWindows-name">Start with Windows</div><div class="d" id="startWithWindows-description">Create a shortcut in the Startup folder.</div></div>
-              <label class="switch"><input type="checkbox" data-key="startWithWindows" aria-labelledby="startWithWindows-name" aria-describedby="startWithWindows-description"><span class="track"></span><span class="thumb"></span></label>
-            </div>
-            <div class="row">
-              <div class="txt"><div class="t" id="arrangeOnStartup-name">Arrange on startup</div><div class="d" id="arrangeOnStartup-description">Run one arrange as soon as PeekDows launches.</div></div>
-              <label class="switch"><input type="checkbox" data-key="arrangeOnStartup" aria-labelledby="arrangeOnStartup-name" aria-describedby="arrangeOnStartup-description"><span class="track"></span><span class="thumb"></span></label>
-            </div>
-            <div class="row">
-              <div class="txt"><div class="t" id="showTrayNotifications-name">Show tray notifications</div><div class="d" id="showTrayNotifications-description">Occasional tray balloon messages (off by default).</div></div>
-              <label class="switch"><input type="checkbox" data-key="showTrayNotifications" aria-labelledby="showTrayNotifications-name" aria-describedby="showTrayNotifications-description"><span class="track"></span><span class="thumb"></span></label>
-            </div>
-          </div>
-          <div class="card">
-            <div class="row">
-              <div class="txt"><div class="t">Pause arranging</div><div class="d">Pause immediately without changing saved settings.</div></div>
-              <select id="pauseDuration" aria-label="Pause duration">
-                <option value="5">5 minutes</option>
-                <option value="15">15 minutes</option>
-                <option value="60">1 hour</option>
-                <option value="manual">Until manually resumed</option>
-              </select>
-              <button class="btn" id="pauseFor" disabled>Pause</button>
-              <button class="btn" id="resume" hidden>Resume</button>
-            </div>
-          </div>
-          <div class="card">
-            <div class="row">
-              <div class="txt"><div class="t" id="directionalFocus-name">Directional focus</div><div class="d" id="directionalFocus-description">Hold <span class="kbd">Ctrl</span>+<span class="kbd">Win</span> and flick the mouse toward a screen zone to focus that slot. Any other key cancels.</div></div>
-              <label class="switch"><input type="checkbox" data-key="directionalFocus" aria-labelledby="directionalFocus-name" aria-describedby="directionalFocus-description"><span class="track"></span><span class="thumb"></span></label>
-            </div>
-            <div class="row">
-              <div class="txt"><div class="t">Directional focus threshold</div><div class="d">How far the mouse must travel (px) before a zone is triggered.</div></div>
-              <div class="slidercell">
-                <input type="range" min="20" max="150" step="5" data-key="thresholdPx" id="threshold">
-                <span class="kbd" id="thresholdValue">50 px</span>
+            <div class="studio-controls">
+              <div id="presetCard">
+                <h2>Window size</h2>
+                <p>Smaller windows leave more room to click the edges behind them. Try it here.</p>
+                <div class="segmented" role="group" aria-label="Window size" id="preset"><button class="seg" data-preset="Small">90%</button><button class="seg" data-preset="Medium">95%</button><button class="seg" data-preset="Large">98%</button></div>
+              </div>
+              <div id="zoneControls" hidden>
+                <label class="scale">Left width <output id="zoneWidthValue" for="zoneWidth"></output>
+                  <input id="zoneWidth" type="range" min="20" max="80" value="60"></label>
+                <label class="split"><input type="checkbox" id="splitRight"> Split right side</label>
+                <label class="scale" id="heightControl">Top height <output id="zoneHeightValue" for="zoneHeight"></output>
+                  <input id="zoneHeight" type="range" min="20" max="80" value="50"></label>
+              </div>
+              <div id="columnControls" hidden>
+                <h2 id="columnTitle">Two columns</h2>
+                <p>Extra windows stack in each column. Switch to the next window in the active zone.</p>
+                <button class="btn" id="cycleZoneWindow"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 12V5Q8 3 10 3H19Q21 3 21 5V13Q21 15 19 15H16M3 11Q3 9 5 9H14Q16 9 16 11V19Q16 21 14 21H5Q3 21 3 19Z"/></svg>Next in zone</button>
               </div>
             </div>
-            <div class="row">
-              <div class="txt"><div class="t">Focus hints</div><div class="d">Show the directional focus overlay while holding Ctrl+Win.</div></div>
-              <div class="segmented" id="hintmode">
-                <button class="seg" data-hintmode="Off">Off</button>
-                <button class="seg" data-hintmode="Overlay">Overlay</button>
-              </div>
-            </div>
-            <div class="row">
-              <div class="txt"><div class="t" id="overlayShowIcons-name">Show app icons in the overlay</div><div class="d" id="overlayShowIcons-description">Show the app icon or an initial in each direction.</div></div>
-              <label class="switch"><input type="checkbox" data-key="overlayShowIcons" aria-labelledby="overlayShowIcons-name" aria-describedby="overlayShowIcons-description"><span class="track"></span><span class="thumb"></span></label>
-            </div>
           </div>
+          <div class="row"><div class="txt"><div class="t" id="allowRepositionMaximized-name">Include maximized windows</div><div class="d" id="allowRepositionMaximized-description">Let PeekDows move windows you maximized yourself.</div></div><label class="switch"><input type="checkbox" data-key="allowRepositionMaximized" aria-labelledby="allowRepositionMaximized-name" aria-describedby="allowRepositionMaximized-description"><span class="track"></span><span class="thumb"></span></label></div>
+          <div class="row"><div class="txt"><div class="t">Display profiles</div><div class="d">Override the layout or app rules on a specific display.</div></div><button class="btn" id="editLayoutProfiles"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6Q3 4 5 4H19Q21 4 21 6V15Q21 17 19 17H5Q3 17 3 15ZM12 17V20M8 20H16"/></svg>Edit profiles</button></div>
+          <div class="row"><div class="txt"><div class="t">Layout settings file</div><div class="d">Transfer layouts, rules and hotkeys in a JSON file.</div></div><div class="actions"><button class="btn" id="importLayout">Import</button><button class="btn" id="exportLayout">Export</button></div></div>
+          <p class="note" id="layoutNote"></p>
         </section>
-
-        <!-- LAYOUT -->
-        <section class="page" id="page-layout">
-          <h2>Layout</h2>
-          <p class="sub">How windows are arranged on each monitor. Saving a preset re-arranges immediately.</p>
-          <div class="card">
-            <div class="row" style="border-top:none">
-              <div class="txt"><div class="t">Layout mode</div><div class="d">Grid = overlapping peek grid · Halves = left/right · Thirds = 3 columns.</div></div>
-              <div class="segmented" id="layoutmode">
-                <button class="seg" data-layoutmode="Grid">Grid</button>
-                <button class="seg" data-layoutmode="Halves">Halves</button>
-                <button class="seg" data-layoutmode="Thirds">Thirds</button>
-                <button class="seg" data-layoutmode="Custom">Custom</button>
-              </div>
-            </div>
-            <div class="row">
-              <div class="txt"><div class="t">Display profiles and custom zones</div><div class="d">Set a layout and app rules for each display.</div></div>
-              <button class="btn" id="editLayoutProfiles">Edit profiles</button>
-            </div>
-            <div class="row">
-              <div class="txt"><div class="t">Layout settings file</div><div class="d">Transfer saved layouts, profiles, rules and shortcuts as JSON.</div></div>
-              <button class="btn" id="exportLayout">Export</button>
-              <button class="btn" id="importLayout">Import</button>
-            </div>
-          </div>
-          <div class="card" id="presetCard">
-            <div class="row" style="border-top:none">
-              <div class="txt"><div class="t">Window size preset</div><div class="d">Size of every slot relative to the monitor work area (Grid mode only).</div></div>
-              <div class="segmented" id="preset">
-                <button class="seg" data-preset="Small">Small · 90%</button>
-                <button class="seg" data-preset="Medium">Medium · 95%</button>
-                <button class="seg" data-preset="Large">Large · 98%</button>
-              </div>
-            </div>
-          </div>
-          <div class="card">
-            <div class="previewwrap">
-              <div class="monitor" id="monitor">
-                <div class="slot" id="slotA">A</div>
-                <div class="slot" id="slotB">B</div>
-                <div class="slot" id="slotC">C</div>
-                <div class="slot" id="slotD">D</div>
-                <div class="taskbar"></div>
-              </div>
-              <div class="presetlegend" id="presetLegend">
-                <div class="big"><span id="ratioLabel">90</span>%</div>
-                <div>Each window covers <b id="ratioLabel2">90</b>% of the work area. The remaining strip stays visible so every window can be "peeked".</div>
-                <div style="margin-top:auto; font-size:11px">A lone window on a monitor is natively maximized — unless you restored it manually.</div>
-              </div>
-            </div>
-          </div>
-          <div class="card">
-            <div class="row" style="border-top:none">
-              <div class="txt"><div class="t" id="allowRepositionMaximized-name">Reposition maximized windows</div><div class="d" id="allowRepositionMaximized-description">When off (default), windows you maximized yourself are never touched.</div></div>
-              <label class="switch"><input type="checkbox" data-key="allowRepositionMaximized" aria-labelledby="allowRepositionMaximized-name" aria-describedby="allowRepositionMaximized-description"><span class="track"></span><span class="thumb"></span></label>
-            </div>
-          </div>
-          <div class="card">
-            <div class="row">
-              <div class="txt"><div class="t">Preview arrange</div><div class="d">Review the proposed arrangement using saved settings before applying it.</div></div>
-              <button class="btn" id="previewArrange" disabled>Preview</button>
-            </div>
-            <div class="row">
-              <div class="txt"><div class="t">Next window in zone</div><div class="d">Cycle stacked windows after using Halves or Thirds.</div></div>
-              <button class="btn" id="cycleZoneWindow">Activate next</button>
-            </div>
-          </div>
-          <div class="card">
-            <div class="row" style="border-top:none">
-              <div class="txt"><div class="t" id="soundEnabled-name">Arrange sound</div><div class="d" id="soundEnabled-description">Short chime played after each successful arrange. Off by default.</div></div>
-              <label class="switch"><input type="checkbox" data-key="soundEnabled" aria-labelledby="soundEnabled-name" aria-describedby="soundEnabled-description"><span class="track"></span><span class="thumb"></span></label>
-            </div>
-            <div class="row" style="display:block">
-              <div class="txt"><div class="t">Preset</div><div class="d">Factory chimes (click previews the sound).</div></div>
-              <div class="segmented" id="sounds">
-                <button class="seg" data-sound="chime-soft">Chime soft</button>
-                <button class="seg" data-sound="whoosh-wind">Whoosh wind</button>
-                <button class="seg" data-sound="pop-minimal">Pop minimal</button>
-              </div>
-            </div>
-            <div class="row" style="display:block">
-              <div class="txt"><div class="t">Mes sons</div><div class="d">MP3/WAV up to 5 MB, stored in %APPDATA%\PeekDows\sounds\.</div></div>
-              <div id="userSounds"></div>
-              <div style="margin-top:8px"><button class="btn" id="addSound">Ajouter un son</button></div>
-              <div id="soundError" role="alert" hidden></div>
-            </div>
-            <div class="row" style="display:block">
-              <div class="txt"><div class="t">Auto-off</div><div class="d">How long the sound stays on. 0 h 00 = permanent.</div></div>
-              <div class="dur" id="soundDur" role="group" aria-label="Auto-off duration">
-                <div class="dur-col">
-                  <div class="dur-wheel" id="durH" tabindex="0" aria-label="Hours"></div>
-                  <div class="dur-unit">h</div>
-                </div>
-                <div class="dur-sep">:</div>
-                <div class="dur-col">
-                  <div class="dur-wheel" id="durM" tabindex="0" aria-label="Minutes"></div>
-                  <div class="dur-unit">min</div>
-                </div>
-                <div class="dur-band" aria-hidden="true"></div>
-              </div>
-            </div>
-          </div>
+        <section class="page" id="page-general">
+          <header><div><h1 tabindex="-1">General</h1><p>Control when PeekDows arranges your windows.</p></div><button class="btn" id="openGuide"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5V19Q7 17 12 20Q17 17 22 19V5Q17 3 12 6V20"/></svg>Guide en français</button></header>
+          <div class="row"><div class="txt"><div class="t" id="enabled-name">Enable PeekDows</div><div class="d" id="enabled-description">Allow PeekDows to arrange your windows.</div></div><label class="switch"><input type="checkbox" data-key="enabled" aria-labelledby="enabled-name" aria-describedby="enabled-description"><span class="track"></span><span class="thumb"></span></label></div>
+          <div class="row"><div class="txt"><div class="t" id="autoArrange-name">Auto arrange</div><div class="d" id="autoArrange-description">Update the layout when windows open or close.</div></div><label class="switch"><input type="checkbox" data-key="autoArrange" aria-labelledby="autoArrange-name" aria-describedby="autoArrange-description"><span class="track"></span><span class="thumb"></span></label></div>
+          <div class="row"><div class="txt"><div class="t" id="animate-name">Animate transitions</div><div class="d" id="animate-description">Move windows smoothly into place.</div></div><label class="switch"><input type="checkbox" data-key="animate" aria-labelledby="animate-name" aria-describedby="animate-description"><span class="track"></span><span class="thumb"></span></label></div>
+          <div class="row"><div class="txt"><div class="t">Pause arranging</div><div class="d">Takes effect immediately.</div></div><div class="actions"><select id="pauseDuration" aria-label="Pause duration">
+                <option value="5">5 minutes</option><option value="15">15 minutes</option>
+                <option value="60">1 hour</option><option value="manual">Until resumed</option>
+              </select><button class="btn" id="pauseFor" disabled>Pause</button><button class="btn" id="resume" hidden>Resume</button></div></div>
+          <h2>Startup and alerts</h2>
+          <div class="row"><div class="txt"><div class="t" id="startWithWindows-name">Start with Windows</div><div class="d" id="startWithWindows-description">Launch PeekDows when you sign in.</div></div><label class="switch"><input type="checkbox" data-key="startWithWindows" aria-labelledby="startWithWindows-name" aria-describedby="startWithWindows-description"><span class="track"></span><span class="thumb"></span></label></div>
+          <div class="row"><div class="txt"><div class="t" id="arrangeOnStartup-name">Arrange on startup</div><div class="d" id="arrangeOnStartup-description">Arrange windows once when PeekDows starts.</div></div><label class="switch"><input type="checkbox" data-key="arrangeOnStartup" aria-labelledby="arrangeOnStartup-name" aria-describedby="arrangeOnStartup-description"><span class="track"></span><span class="thumb"></span></label></div>
+          <div class="row"><div class="txt"><div class="t" id="showTrayNotifications-name">Show notifications</div><div class="d" id="showTrayNotifications-description">Allow PeekDows to send alerts from the system tray.</div></div><label class="switch"><input type="checkbox" data-key="showTrayNotifications" aria-labelledby="showTrayNotifications-name" aria-describedby="showTrayNotifications-description"><span class="track"></span><span class="thumb"></span></label></div>
         </section>
-
-        <!-- ABOUT -->
-        <section class="page" id="page-about">
-          <h2>About</h2>
-          <p class="sub">Local-only app. No cloud account. No telemetry.</p>
-          <div class="card">
-            <div class="row" style="border-top:none">
-              <div class="txt"><div class="t">Version</div><div class="d" id="versionLine">—</div></div>
-            </div>
-            <div class="row"><div class="txt"><div class="t">Log file</div><div class="d">%APPDATA%\PeekDows\logs\peekdows.log</div></div><button class="btn" id="openLog">Open</button></div>
-            <div class="row"><div class="txt"><div class="t">Logs folder</div><div class="d">Browse all rotated log files.</div></div><button class="btn" id="openLogsFolder">Open</button></div>
-            <div class="row"><div class="txt"><div class="t">Settings folder</div><div class="d">%APPDATA%\PeekDows\settings.json</div></div><button class="btn" id="openSettingsFolder">Open</button></div>
+        <section class="page" id="page-focus">
+          <header><div><h1 tabindex="-1">Focus gesture</h1><p>Switch windows with a quick mouse movement.</p></div></header>
+          <div class="gesture">
+            <div><kbd>Ctrl</kbd> + <kbd>Win</kbd><p>Hold both keys.</p></div>
+            <div class="gesture-demo" id="gestureDemo" role="img" aria-label="Mouse moving up and right into the selected window"><i></i><i></i><i></i><i></i><b><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18L18 6M7 6H18V17"/></svg></b></div>
+            <div><strong>Point and release</strong><p>Flick toward a window, then release the keys.</p></div>
           </div>
+          <div class="row"><div class="txt"><div class="t" id="directionalFocus-name">Directional focus</div><div class="d" id="directionalFocus-description">Hold Ctrl and Win to start. Any other key cancels.</div></div><label class="switch"><input type="checkbox" data-key="directionalFocus" aria-labelledby="directionalFocus-name" aria-describedby="directionalFocus-description"><span class="track"></span><span class="thumb"></span></label></div>
+          <div class="row"><div class="txt"><div class="t">Movement distance</div><div class="d">A shorter distance makes the gesture more sensitive.</div></div><div class="actions"><input aria-label="Movement distance in pixels" type="range" min="20" max="150" step="1" data-key="thresholdPx" id="threshold"><output for="threshold" id="thresholdValue">50 px</output></div></div>
+          <div class="row"><div class="txt"><div class="t">Focus hints</div><div class="d">Show available directions while you hold the keys.</div></div><div class="segmented" role="group" id="hintmode" aria-label="Focus hints"><button class="seg" data-hintmode="Off">Off</button><button class="seg" data-hintmode="Overlay">Overlay</button></div></div>
+          <div class="row"><div class="txt"><div class="t" id="overlayShowIcons-name">Show app icons</div><div class="d" id="overlayShowIcons-description">Identify windows by their icons in the overlay.</div></div><label class="switch"><input type="checkbox" data-key="overlayShowIcons" aria-labelledby="overlayShowIcons-name" aria-describedby="overlayShowIcons-description"><span class="track"></span><span class="thumb"></span></label></div>
         </section>
-
-        <!-- WINDOWS (read-only snapshot) -->
+        <section class="page" id="page-hotkeys">
+          <header><div><h1 tabindex="-1">Hotkeys</h1><p>Select a shortcut, then press a new key combination.</p></div></header>
+          <div class="banner" id="hotkeyCaptureHint" role="status" hidden></div>
+          <div class="row"><div class="txt"><div class="t">Arrange now</div><div class="d">Arrange the windows on your displays.</div></div><button class="btn capture" aria-description="Change Arrange now shortcut" data-hotkey="arrangeNow" aria-pressed="false">Ctrl+Alt+Space</button></div>
+          <div class="row"><div class="txt"><div class="t">Pause or resume</div><div class="d">Temporarily stop arranging windows.</div></div><button class="btn capture" aria-description="Change Pause or resume shortcut" data-hotkey="pauseResume" aria-pressed="false">Ctrl+Alt+P</button></div>
+          <div class="reset"><button class="btn" id="hotkeysReset"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 9A8 8 0 1 0 20 15M20 4V9H15"/></svg>Reset shortcuts</button></div>
+          <h2>Fixed shortcuts</h2>
+          <div class="row"><div class="txt"><div class="t">Undo arrangement</div><div class="d">Restore up to three previous arrangements.</div></div><kbd>Ctrl + Win + Z</kbd></div>
+          <div class="row"><div class="txt"><div class="t">Focus gesture</div><div class="d">Hold the keys and flick the mouse.</div></div><kbd>Ctrl + Win</kbd></div>
+        </section>
+        <section class="page" id="page-sound">
+          <header><div><h1 tabindex="-1">Sounds</h1><p>Choose what you hear after a successful arrangement.</p></div></header>
+          <div class="row"><div class="txt"><div class="t" id="soundEnabled-name">Arrange sound</div><div class="d" id="soundEnabled-description">Play the selected sound each time windows are arranged.</div></div><label class="switch"><input type="checkbox" data-key="soundEnabled" aria-labelledby="soundEnabled-name" aria-describedby="soundEnabled-description"><span class="track"></span><span class="thumb"></span></label></div>
+          <h2>Choose a sound</h2>
+          <p>Select a sound to listen to it.</p>
+          <!-- RMS envelope of each bundled PCM sound, normalized over 36 intervals. -->
+          <div class="segmented" role="group" id="sounds" aria-label="Sound presets"><button class="seg" data-sound="chime-soft"><svg class="waveform" aria-hidden="true" viewBox="0 0 144 36"><path d="M2 4v28M6 2v32M10 3v30M14 4v28M18 5v26M22 6v24M26 7v22M30 8v20M34 9v18M38 10v16M42 10v16M46 11v14M50 11v14M54 12v12M58 12v12M62 13v10M66 13v10M70 14v8M74 14v8M78 14v8M82 15v6M86 15v6M90 15v6M94 15v6M98 16v4M102 16v4M106 16v4M110 16v4M114 16v4M118 16v4M122 16v4M126 17v2M130 17v2M134 17v2M138 17v2M142 17v2"/></svg><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 4L20 12L7 20Z"/></svg>Soft chime</button><button class="seg" data-sound="whoosh-wind"><svg class="waveform" aria-hidden="true" viewBox="0 0 144 36"><path d="M2 16v4M6 14v8M10 12v12M14 10v16M18 8v20M22 6v24M26 5v26M30 4v28M34 3v30M38 2v32M42 2v32M46 3v30M50 4v28M54 5v26M58 6v24M62 7v22M66 7v22M70 8v20M74 9v18M78 10v16M82 11v14M86 11v14M90 12v12M94 13v10M98 13v10M102 14v8M106 14v8M110 15v6M114 15v6M118 16v4M122 16v4M126 17v2M130 17v2M134 17v2M138 17v2M142 17v2"/></svg><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 4L20 12L7 20Z"/></svg>Wind</button><button class="seg" data-sound="pop-minimal"><svg class="waveform" aria-hidden="true" viewBox="0 0 144 36"><path d="M2 13v10M6 4v28M10 2v32M14 5v26M18 7v22M22 8v20M26 8v20M30 9v18M34 11v14M38 12v12M42 12v12M46 12v12M50 13v10M54 14v8M58 14v8M62 14v8M66 15v6M70 15v6M74 16v4M78 16v4M82 16v4M86 16v4M90 16v4M94 17v2M98 17v2M102 17v2M106 17v2M110 17v2M114 17v2M118 17v2M122 17v2M126 17v2M130 17v2M134 17v2M138 17v2M142 17v2"/></svg><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 4L20 12L7 20Z"/></svg>Pop</button></div>
+          <div class="row"><div class="txt"><div class="t">Auto-off</div><div class="d">Set both values to zero to keep sound on.</div></div><div class="actions"><select id="durH" aria-label="Hours"></select> h <select id="durM" aria-label="Minutes"></select> min</div></div>
+          <div class="row"><div class="txt"><div class="t">Your sounds</div><div class="d">MP3 or WAV up to 5 MB. File changes take effect immediately.</div></div><button class="btn" id="addSound"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12H19M12 5V19"/></svg>Add sound</button></div>
+          <div id="userSounds"></div>
+          <div id="soundError" class="banner" role="alert" hidden></div>
+        </section>
         <section class="page" id="page-windows">
-          <h2>Windows</h2>
-          <p class="sub">Choose a Grid position or ignore a process. Amber slots already have a pin rule. Changes apply on Save.</p>
-          <div class="row">
-            <input id="windowsFilter" type="text" placeholder="Filter by title or process…" />
-            <button id="windowsRefresh" class="btn">Refresh</button>
-          </div>
-          <div class="card windows-table-wrap">
-            <table class="table" id="windowsTable">
-              <thead>
-                <tr><th>Title</th><th>Process</th><th>Eligible</th><th>Pin</th><th></th></tr>
-              </thead>
+          <header><div><h1 tabindex="-1">Open windows</h1><p>Pin an app to a Grid position or keep it out of the layout.</p></div><button class="btn" id="windowsRefresh"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 9A8 8 0 1 0 20 15M20 4V9H15"/></svg>Refresh</button></header>
+          <input id="windowsFilter" type="search" aria-label="Filter open windows" placeholder="Filter by title or process">
+          <div class="windows-table-wrap">
+            <table id="windowsTable">
+              <thead><tr><th>Window</th><th>Process</th><th>Eligible</th><th>Grid pin</th><th>Action</th></tr></thead>
               <tbody></tbody>
             </table>
+            <div class="empty" id="windowsEmpty" role="status">Looking for windows…</div>
           </div>
-          <div class="card">
-            <div class="row" style="display:block">
-              <div class="txt"><div class="t">Pinned &amp; ignored rules</div><div class="d">These are default rules. Manage screen-specific rules in Layout.</div></div>
-              <div id="appRulesList"></div>
-            </div>
-          </div>
+          <p>Amber positions already have a pin. Select × to remove a pin.</p>
+          <h2>App rules</h2>
+          <p>Display profiles take priority over these rules.</p>
+          <div id="appRulesList"></div>
         </section>
-
-        <!-- HOTKEYS -->
-        <section class="page" id="page-hotkeys">
-          <h2>Hotkeys</h2>
-          <p class="sub">Click a shortcut, hold the modifiers, then press the final key. Save to apply.</p>
-          <p class="sub" id="hotkeyCaptureHint" role="status" hidden></p>
-          <div class="card">
-            <div class="row"><span>Arrange now</span><button class="btn capture" data-hotkey="arrangeNow" aria-pressed="false">Ctrl+Alt+Space</button></div>
-            <div class="row"><span>Pause / resume</span><button class="btn capture" data-hotkey="pauseResume" aria-pressed="false">Ctrl+Alt+P</button></div>
-            <div class="row"><button class="btn" id="hotkeysReset">Reset defaults</button></div>
-          </div>
-        </section>
-
-        <!-- IGNORED APPS -->
         <section class="page" id="page-ignored">
-          <h2>Ignored apps</h2>
-          <p class="sub">Search a running app and check it to ignore it. The list below is persistent — entries stay even when the app or PeekDows is closed. Applied on Save.</p>
-          <div class="card">
-            <div class="row" style="display:block">
-              <div class="txt"><div class="t">Find an app</div><div class="d">Searches windows currently open.</div></div>
-              <input id="ignoredSearch" type="text" placeholder="Type an app or process name…" autocomplete="off" spellcheck="false" />
-              <div id="ignoredSearchResults"></div>
-            </div>
-          </div>
-          <div class="card">
-            <div class="row" style="display:block">
-              <div class="txt"><div class="t">Ignored apps</div><div class="d">Uncheck an app to stop ignoring it (confirmation required).</div></div>
-              <div id="ignoredList"></div>
-            </div>
-          </div>
-          <details class="card advanced">
-            <summary>Advanced: window classes</summary>
-            <div class="row" style="display:block">
-              <textarea id="ignoredClasses" class="textarea" rows="6" spellcheck="false"></textarea>
-            </div>
+          <header><div><h1 tabindex="-1">Ignored apps</h1><p>Checked apps stay in place, even after a restart.</p></div><button class="btn" id="ignoredRefresh"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 9A8 8 0 1 0 20 15M20 4V9H15"/></svg>Refresh</button></header>
+          <label for="ignoredSearch">Find a running app</label>
+          <input id="ignoredSearch" type="search" placeholder="Search by app or process" autocomplete="off" spellcheck="false">
+          <div id="ignoredSearchResults"></div>
+          <h2>Exclusions</h2>
+          <p>Uncheck an app to include it again.</p>
+          <div id="ignoredList"></div>
+          <details class="advanced">
+            <summary>Advanced exclusions</summary>
+            <label for="ignoredClasses">Window classes, one per line</label>
+            <textarea id="ignoredClasses" rows="5" spellcheck="false"></textarea>
+            <p>System windows such as SearchHost.exe and the taskbar are always excluded.</p>
           </details>
-          <div class="card"><div class="row"><div class="txt"><div class="t">Always ignored (built-in)</div><div class="d">SearchHost.exe, StartMenuExperienceHost.exe, Shell_TrayWnd, Progman… (read-only)</div></div></div>
-        </section>
-
-        <!-- BETA -->
-        <section class="page" id="page-beta">
-          <h2>Beta</h2>
         </section>
         <section class="page" id="page-guide" lang="fr">
-          <h2>Guide de démarrage</h2>
+          <header><div><h1 tabindex="-1">Guide de démarrage</h1><p>Choisis un chapitre ou suis les sept étapes.</p></div></header>
           <div class="card guide-card" id="guideIntro">
             <button class="btn primary" id="guideStart">Démarrer le guide</button>
             <button class="btn" id="guideResume" hidden>Reprendre</button>
@@ -327,19 +198,22 @@
             <button class="btn" id="guideReview">Revoir les chapitres</button>
           </div>
         </section>
+        <section class="page" id="page-about">
+          <header><div><h1 tabindex="-1">About & logs</h1><p>Your settings and logs stay on this computer.</p></div></header>
+          <div class="app-id"><img src="images/peekdows.svg" alt="" width="50" height="50"><div><h2>PeekDows</h2><p id="versionLine">Loading version…</p></div></div>
+          <div class="row"><div class="txt"><div class="t">Activity log</div><div class="d">Read recent events and errors.</div></div><button class="btn" id="openLog"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18L18 6M7 6H18V17"/></svg>Open log</button></div>
+          <div class="row"><div class="txt"><div class="t">Log history</div><div class="d">Browse earlier log files.</div></div><button class="btn" id="openLogsFolder"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18L18 6M7 6H18V17"/></svg>Open folder</button></div>
+          <div class="row"><div class="txt"><div class="t">Settings folder</div><div class="d">Find your settings.json file.</div></div><button class="btn" id="openSettingsFolder"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18L18 6M7 6H18V17"/></svg>Open folder</button></div>
+        </section>
       </main>
-    </div>
-
-    <div class="footer">
-      <span class="unsaved" id="unsaved">● Unsaved changes</span>
-      <div style="flex:1"></div>
-      <span class="saved" id="savedMsg">✓ Saved</span>
-      <button class="btn" id="cancelBtn" title="Discard unsaved changes">Cancel</button>
-      <button class="btn primary" id="saveBtn" disabled>Save</button>
+      <footer>
+        <div role="status"><span id="unsaved"></span><span id="savedMsg">Changes saved</span></div>
+        <button class="btn" id="cancelBtn" disabled>Discard</button>
+        <button class="btn primary" id="saveBtn" disabled>Save changes</button>
+      </footer>
     </div>
   </div>
-
-          <div class="modalback" id="unignoreModalBack" hidden>
+  <div class="modalback" id="unignoreModalBack" hidden>
             <div class="modal" role="dialog" aria-modal="true" aria-labelledby="unignoreTitle">
               <div class="t" id="unignoreTitle">Stop ignoring <span id="unignoreName"></span>?</div>
               <div class="d">The process exclusion will be removed when you save.</div>
@@ -349,8 +223,8 @@
               </div>
             </div>
           </div>
-  <div class="banner" id="externalBanner" hidden>Settings changed while you were editing — review before saving.</div>
   <script src="app.js"></script>
   <script src="guide.js"></script>
+  <script src="navigation.js"></script>
 </body>
 </html>

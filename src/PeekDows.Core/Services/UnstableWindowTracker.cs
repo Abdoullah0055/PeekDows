@@ -22,8 +22,9 @@ public sealed class UnstableWindowTracker
     /// </summary>
     private const int UnstableWindowCooldownMs = 15000;
 
-    private readonly Dictionary<IntPtr, DateTime> _unstableUntil = new();
-    private readonly Dictionary<IntPtr, string> _reasons = new();
+    private readonly Dictionary<IntPtr, (DateTime Until, string? Reason)> _entries = new();
+    private DateTime _latestExpiry;
+    private DateTime _nextSweep;
     private readonly Func<DateTime> _nowProvider;
     private readonly FileLogger? _logger;
 
@@ -45,15 +46,15 @@ public sealed class UnstableWindowTracker
     public bool IsUnstable(IntPtr hwnd, DateTime? now = null)
     {
         var t = now ?? _nowProvider();
-        return _unstableUntil.TryGetValue(hwnd, out var until) && t < until;
+        return _entries.TryGetValue(hwnd, out var entry) && t < entry.Until;
     }
 
     /// <summary>Records the human-readable reason a window is unstable (for logging/debug).</summary>
     public bool TryGetReason(IntPtr hwnd, out string? reason)
     {
-        if (_unstableUntil.TryGetValue(hwnd, out var until) && _nowProvider() < until)
+        if (_entries.TryGetValue(hwnd, out var entry) && _nowProvider() < entry.Until)
         {
-            reason = _reasons.TryGetValue(hwnd, out var r) ? r : null;
+            reason = entry.Reason;
             return true;
         }
         reason = null;
@@ -66,8 +67,18 @@ public sealed class UnstableWindowTracker
     public void MarkUnstable(IntPtr hwnd, DateTime? now = null, string? reason = null)
     {
         var t = now ?? _nowProvider();
-        _unstableUntil[hwnd] = t.AddMilliseconds(UnstableWindowCooldownMs);
-        if (reason != null) _reasons[hwnd] = reason;
+        if (t >= _nextSweep)
+        {
+            foreach (var (handle, entry) in _entries)
+                if (entry.Until <= t) _entries.Remove(handle);
+            _nextSweep = t.AddMilliseconds(UnstableWindowCooldownMs);
+        }
+
+        var expiry = t.AddMilliseconds(UnstableWindowCooldownMs);
+        bool replacingLatest = _entries.TryGetValue(hwnd, out var previous) && previous.Until == _latestExpiry;
+        _entries[hwnd] = (expiry, reason);
+        if (expiry >= _latestExpiry) _latestExpiry = expiry;
+        else if (replacingLatest) _latestExpiry = _entries.Values.Max(entry => entry.Until);
         _logger?.Warn($"Window marked unstable: hwnd={hwnd}, reason={reason ?? "unknown"}, cooldownMs={UnstableWindowCooldownMs}");
     }
 
@@ -79,22 +90,13 @@ public sealed class UnstableWindowTracker
     public bool HasRecentUnstable(DateTime? now = null, int withinMs = 1000)
     {
         var t = now ?? _nowProvider();
-        var cutoff = t.AddMilliseconds(-withinMs);
-        foreach (var kv in _unstableUntil)
-        {
-            // The mark timestamp is (expiry - cooldown). A window marked within the window
-            // (i.e. its expiry is within cooldown of now-cutoff) counts as recent.
-            var markedAt = kv.Value.AddMilliseconds(-UnstableWindowCooldownMs);
-            if (markedAt >= cutoff && t < kv.Value)
-                return true;
-        }
-        return false;
+        return t < _latestExpiry && (_latestExpiry - t).TotalMilliseconds + withinMs >= UnstableWindowCooldownMs;
     }
 
     /// <summary>Test/debug helper: clears all unstable state.</summary>
     internal void Clear()
     {
-        _unstableUntil.Clear();
-        _reasons.Clear();
+        _entries.Clear();
+        _latestExpiry = _nextSweep = default;
     }
 }

@@ -43,67 +43,47 @@ public class WindowDiscoveryService
         var rawWindows = GetTopLevelWindows();
         var now = DateTime.UtcNow;
 
-        var previousSnapshot = new Dictionary<IntPtr, ManagedWindow>(_knownWindows);
-
-        var currentEligible = new List<ManagedWindow>();
+        var current = new Dictionary<IntPtr, ManagedWindow>(rawWindows.Count);
+        var currentEligible = new List<ManagedWindow>(rawWindows.Count);
+        List<ManagedWindow>? added = null;
+        List<ManagedWindow>? removed = null;
 
         foreach (var raw in rawWindows)
         {
-            if (!classifier.IsEligible(raw))
-                continue;
+            if (!classifier.IsEligible(raw)) continue;
 
-            if (previousSnapshot.TryGetValue(raw.Hwnd, out var existing))
+            if (!_knownWindows.TryGetValue(raw.Hwnd, out var window) || window.ProcessId != raw.ProcessId)
             {
-                // C1 fix: HWND reuse — if process changed, treat as a brand new window
-                // so stale FirstSeenAt/Pinned/AssignedSlot don't carry over.
-                if (existing.ProcessId != raw.ProcessId)
-                {
-                    var fresh = ManagedWindow.FromRaw(raw, now);
-                    if (fresh.IsForeground) fresh.LastFocusedAt = now;
-                    currentEligible.Add(fresh);
-                }
-                else
-                {
-                    existing.Title = raw.Title;
-                    existing.CurrentRect = raw.CurrentRect;
-                    existing.IsVisible = raw.IsVisible;
-                    existing.IsMinimized = raw.IsMinimized;
-                    existing.IsMaximized = raw.IsMaximized;
-                    existing.IsForeground = raw.IsForeground;
-                    existing.LastSeenAt = now;
-
-                    if (existing.IsForeground)
-                    {
-                        existing.LastFocusedAt = now;
-                    }
-
-                    currentEligible.Add(existing);
-                }
+                window = ManagedWindow.FromRaw(raw, now);
+                (added ??= []).Add(window);
             }
             else
             {
-                var managed = ManagedWindow.FromRaw(raw, now);
-                if (managed.IsForeground)
-                {
-                    managed.LastFocusedAt = now;
-                }
-
-                currentEligible.Add(managed);
+                window.Title = raw.Title;
+                window.CurrentRect = raw.CurrentRect;
+                window.IsVisible = raw.IsVisible;
+                window.IsMinimized = raw.IsMinimized;
+                window.IsMaximized = raw.IsMaximized;
+                window.IsForeground = raw.IsForeground;
+                window.LastSeenAt = now;
             }
+
+            if (window.IsForeground) window.LastFocusedAt = now;
+            current.Add(raw.Hwnd, window);
+            currentEligible.Add(window);
         }
 
-        var previousHwnds = new HashSet<IntPtr>(previousSnapshot.Keys);
-        var currentHwnds = new HashSet<IntPtr>(currentEligible.Select(w => w.Hwnd));
+        foreach (var (hwnd, previous) in _knownWindows)
+        {
+            if (!current.TryGetValue(hwnd, out var live) || previous.ProcessId != live.ProcessId)
+                (removed ??= []).Add(previous);
+        }
 
-        var added = currentEligible.Where(w => !previousHwnds.Contains(w.Hwnd)).ToList();
-        var removed = previousSnapshot.Values.Where(w => !currentHwnds.Contains(w.Hwnd)).ToList();
-
-        _knownWindows = currentEligible.ToDictionary(w => w.Hwnd);
-
+        _knownWindows = current;
         return new WindowDiff
         {
-            Added = added,
-            Removed = removed,
+            Added = added ?? [],
+            Removed = removed ?? [],
             Current = currentEligible
         };
     }
@@ -116,8 +96,8 @@ public class WindowDiscoveryService
         // P-C2 fix: cache foreground once instead of per-window.
         IntPtr fgHwnd = NativeMethods.GetForegroundWindow();
         var pidNameCache = new Dictionary<uint, string>();
-        // P-B1/P-C1 optimization: reuse StringBuilders and defer GetWindowText/GetClassName/DWM until fast filters pass.
-        // We still need rect/pid for that decision, so fetch cheap Win32 first.
+        var sbTitle = new System.Text.StringBuilder(256);
+        var sbClass = new System.Text.StringBuilder(256);
         NativeMethods.EnumWindows((hwnd, lParam) =>
         {
             bool isVisible = NativeMethods.IsWindowVisible(hwnd);
@@ -133,16 +113,16 @@ public class WindowDiscoveryService
                 if (isCloaked) return true;
             }
 
-            var sbTitle = new System.Text.StringBuilder(256);
-            NativeMethods.GetWindowText(hwnd, sbTitle, sbTitle.Capacity);
-            string title = sbTitle.ToString();
-            if (string.IsNullOrWhiteSpace(title)) return true;
-
-            NativeMethods.GetWindowRect(hwnd, out var nativeRect);
+            if (!NativeMethods.GetWindowRect(hwnd, out var nativeRect)) return true;
             var rect = new Rect(nativeRect.left, nativeRect.top, nativeRect.right - nativeRect.left, nativeRect.bottom - nativeRect.top);
             if (!includeSmallWindows && (rect.Width < 250 || rect.Height < 180)) return true;
 
-            var sbClass = new System.Text.StringBuilder(256);
+            sbTitle.Clear();
+            if (NativeMethods.GetWindowText(hwnd, sbTitle, sbTitle.Capacity) == 0) return true;
+            string title = sbTitle.ToString();
+            if (string.IsNullOrWhiteSpace(title)) return true;
+
+            sbClass.Clear();
             if (NativeMethods.GetClassName(hwnd, sbClass, sbClass.Capacity) == 0 ||
                 !NativeMethods.TryGetWindowStyles(hwnd, out uint style, out uint extendedStyle))
                 return true;

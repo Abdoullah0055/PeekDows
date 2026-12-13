@@ -7,6 +7,7 @@ namespace PeekDows.Core.Services;
 
 public class LayoutEngine
 {
+    private static readonly string[] GridSlotOrder = ["A", "B", "C", "D", "E", "F", "G", "H"];
     private static readonly string[] HalvesSlotOrder = ["Left", "Right"];
     private static readonly string[] ThirdsSlotOrder = ["Col1", "Col2", "Col3"];
 
@@ -27,21 +28,31 @@ public class LayoutEngine
         Rect workArea,
         AppSettings settings)
     {
-        var result = new List<WindowPlacement>();
-        if (windows.Count == 0) return result;
-
-        var priorityWindows = PrioritizeForClassicPeekGrid(windows);
-
-        var slotRects = GetSlotRects("Grid", workArea, settings);
-
-        string[] slotOrder = { "A", "B", "C", "D", "E", "F", "G", "H" };
-
-        for (int i = 0; i < priorityWindows.Count; i++)
+        if (windows.Count == 0) return [];
+        Span<int> top = stackalloc int[ClassicPeekGridMaxSlots];
+        int count = 0;
+        // Stable insertion into the eight available slots. Ties retain discovery order.
+        for (int index = 0; index < windows.Count; index++)
         {
-            var slotId = slotOrder[i % slotOrder.Length];
+            var candidate = windows[index];
+            int pos = count;
+            while (pos > 0 && HigherPriority(candidate, windows[top[pos - 1]]))
+            {
+                if (pos < top.Length) top[pos] = top[pos - 1];
+                pos--;
+            }
+            if (pos < top.Length) top[pos] = index;
+            if (count < top.Length) count++;
+        }
+
+        var result = new List<WindowPlacement>(count);
+        var slotRects = CalculateClassicPeekGridSlotRects(workArea, GetPresetRatio(settings.WindowSizePreset));
+        for (int i = 0; i < count; i++)
+        {
+            var slotId = GridSlotOrder[i];
             result.Add(new WindowPlacement
             {
-                Hwnd = priorityWindows[i].Hwnd,
+                Hwnd = windows[top[i]].Hwnd,
                 SlotId = slotId,
                 TargetRect = slotRects[slotId],
                 BringToFront = false
@@ -229,14 +240,11 @@ public class LayoutEngine
         };
     }
 
-    private IReadOnlyList<ManagedWindow> PrioritizeForClassicPeekGrid(IReadOnlyList<ManagedWindow> windows)
+    private static bool HigherPriority(ManagedWindow candidate, ManagedWindow other)
     {
-        return windows
-            .OrderByDescending(w => w.IsPinned)
-            .ThenByDescending(w => w.IsForeground)
-            .ThenByDescending(w => w.LastFocusedAt ?? w.FirstSeenAt)
-            .Take(ClassicPeekGridMaxSlots)
-            .ToList();
+        if (candidate.IsPinned != other.IsPinned) return candidate.IsPinned;
+        if (candidate.IsForeground != other.IsForeground) return candidate.IsForeground;
+        return (candidate.LastFocusedAt ?? candidate.FirstSeenAt) > (other.LastFocusedAt ?? other.FirstSeenAt);
     }
 
     public IReadOnlyList<WindowPlacement> CalculateFocusPeekPlacements(

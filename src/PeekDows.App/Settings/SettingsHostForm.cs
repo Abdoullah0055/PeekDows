@@ -69,10 +69,13 @@ public sealed class SettingsHostForm : Form
         _bridge.DirtyChanged += OnDirtyChanged;
 
         Text = "PeekDows Settings";
-        Width = 1000;
-        Height = 680;
-        StartPosition = FormStartPosition.CenterParent;
-        MinimumSize = new System.Drawing.Size(860, 560);
+        BackColor = SettingsTheme.Background;
+        Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        StartPosition = FormStartPosition.CenterScreen;
+        var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+        MinimumSize = new System.Drawing.Size(Math.Min(740, area.Width), Math.Min(500, area.Height));
+        Size = new System.Drawing.Size(Math.Min(1100, area.Width), Math.Min(790, area.Height));
+        SettingsTheme.UseDarkTitle(this);
 
         SubscribeExternalEvents();
         Load += async (_, _) => await InitializeWebViewAsync();
@@ -88,7 +91,7 @@ public sealed class SettingsHostForm : Form
             var environment = await CoreWebView2Environment.CreateAsync();
             if (IsStopping) return;
 
-            var webView = new WebView2 { Dock = DockStyle.Fill };
+            var webView = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = SettingsTheme.Background };
             _webView = webView;
             Controls.Add(webView);
             await webView.EnsureCoreWebView2Async(environment);
@@ -96,9 +99,14 @@ public sealed class SettingsHostForm : Form
 
             var core = webView.CoreWebView2;
             var wwwroot = Path.Combine(AppContext.BaseDirectory, "wwwroot");
+            foreach (var asset in new[] { "index.html", "app.css", "app.js", "guide.js", "navigation.js" })
+                if (!File.Exists(Path.Combine(wwwroot, asset)))
+                    throw new FileNotFoundException($"Missing settings resource {asset}.");
             core.SetVirtualHostNameToFolderMapping(VirtualHost, wwwroot, CoreWebView2HostResourceAccessKind.Allow);
             core.Settings.AreDefaultContextMenusEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
+            core.Settings.AreBrowserAcceleratorKeysEnabled = false; // Avoid reloading over a draft.
+            core.Settings.IsSwipeNavigationEnabled = false;
             core.NavigationStarting += (_, e) => e.Cancel = !IsSettingsDocument(e.Uri);
             core.FrameNavigationStarting += (_, e) => e.Cancel = true;
             core.NewWindowRequested += (_, e) => e.Handled = true;
@@ -108,8 +116,19 @@ public sealed class SettingsHostForm : Form
             };
             core.WebMessageReceived += OnWebMessageReceived;
 
+            core.NavigationCompleted += (_, navigation) =>
+            {
+                if (IsStopping || navigation.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
+                if (navigation.IsSuccess)
+                    _logger?.Info("SettingsHostForm: settings UI loaded");
+                else
+                    RunSettingsDialog(() =>
+                    {
+                        InitializationFailed?.Invoke($"Settings page could not load ({navigation.WebErrorStatus}).");
+                        Close();
+                    });
+            };
             core.Navigate($"https://{VirtualHost}/index.html");
-            _logger?.Info("SettingsHostForm: settings UI loaded");
         }
         catch (Exception ex)
         {

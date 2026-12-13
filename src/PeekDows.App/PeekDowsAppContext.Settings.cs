@@ -55,7 +55,7 @@ public partial class PeekDowsAppContext
             ApplyEffect("maximized windows notification", () => AllowRepositionMaximizedWindowsChanged?.Invoke(next.AllowRepositionMaximizedWindows));
         if (previous.WindowSizePreset != next.WindowSizePreset)
             ApplyEffect("window size notification", () => WindowSizePresetChanged?.Invoke(next.WindowSizePreset));
-        if (previous.LayoutMode != next.LayoutMode)
+        if (previous.LayoutMode != next.LayoutMode || previous.CustomZones != next.CustomZones)
             ApplyEffect("layout mode notification", () => LayoutModeChanged?.Invoke(next.LayoutMode));
         if (previous.FocusHintMode != next.FocusHintMode)
             ApplyEffect("focus hint notification", () => FocusHintModeChanged?.Invoke(next.FocusHintMode));

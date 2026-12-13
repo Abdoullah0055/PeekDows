@@ -47,7 +47,8 @@ internal static class SettingsCommitter
         {
             publish(next);
             bool shouldArrange = previous.LayoutMode != next.LayoutMode
-                || previous.WindowSizePreset != next.WindowSizePreset;
+                || previous.WindowSizePreset != next.WindowSizePreset
+                || (next.LayoutMode == "Custom" && previous.CustomZones != next.CustomZones);
             if (shouldArrange && next.Enabled && !isPaused())
                 arrange();
         }

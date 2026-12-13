@@ -39,6 +39,8 @@ static class Program
 
             using (var context = new PeekDowsAppContext())
             {
+                if (args.Contains("--settings", StringComparer.OrdinalIgnoreCase))
+                    context.OpenSettings();
                 Application.Run(context);
             }
         }
@@ -47,7 +49,8 @@ static class Program
     internal static void EnableStartupAndExit(
         SettingsService? settingsService = null, IStartupService? startup = null, FileLogger? logger = null)
     {
-        logger ??= new FileLogger();
+        using var ownedLogger = logger is null ? new FileLogger() : null;
+        logger ??= ownedLogger!;
         try
         {
             settingsService ??= new SettingsService();

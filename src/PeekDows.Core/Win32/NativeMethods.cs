@@ -65,6 +65,9 @@ public static class NativeMethods
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
     public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
 
+    [DllImport("user32.dll", EntryPoint = "GetClassNameW", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    internal static extern int GetClassName(IntPtr hwnd, [Out] char[] buffer, int capacity);
+
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW", ExactSpelling = true, SetLastError = true)]
     private static extern uint GetWindowLong(IntPtr hwnd, int index);
 
@@ -120,6 +123,7 @@ public static class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
+    public const int SW_SHOW = 5;
     public const int SW_RESTORE = 9;
     public const int SW_MAXIMIZE = 3;
 

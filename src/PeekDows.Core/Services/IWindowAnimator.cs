@@ -25,6 +25,9 @@ public interface IWindowAnimator
     /// <summary>True while <paramref name="hwnd"/> has an in-flight tween.</summary>
     bool IsAnimating(IntPtr hwnd);
 
+    /// <summary>Discard a superseded transition without writing its old target.</summary>
+    void Cancel(IntPtr hwnd);
+
     /// <summary>Snaps every in-flight tween to its final target immediately (used on pause).</summary>
     void SnapAllToTarget();
 }
